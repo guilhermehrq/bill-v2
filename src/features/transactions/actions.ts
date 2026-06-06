@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { creditCardInvoices, creditCards, transactions } from "@/db/schema";
 import { createClient } from "@/lib/supabase/server";
+import { computeInvoiceDates } from "@/features/cards/invoice-dates";
 import {
   createIncomeOrExpenseSchema,
   createTransferSchema,
@@ -516,32 +517,6 @@ function addMonthsToReference(referenceMonth: string, months: number): string {
   const targetYear = y + Math.floor(monthIndex / 12);
   const targetMonth = ((monthIndex % 12) + 12) % 12;
   return `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}-01`;
-}
-
-function computeInvoiceDates(
-  referenceMonth: string,
-  closingDay: number,
-  dueDay: number,
-): { closingDate: string; dueDate: string } {
-  const [y, m] = referenceMonth.split("-").map(Number) as [number, number];
-  const monthEnd = new Date(y, m, 0).getDate();
-  const nextYear = m === 12 ? y + 1 : y;
-  const nextMonth = m === 12 ? 1 : m + 1;
-  const nextMonthEnd = new Date(nextYear, nextMonth, 0).getDate();
-
-  const closingD = Math.min(closingDay, monthEnd);
-  const closingDate = `${y}-${String(m).padStart(2, "0")}-${String(closingD).padStart(2, "0")}`;
-
-  let dueDate: string;
-  if (dueDay > closingDay) {
-    const d = Math.min(dueDay, monthEnd);
-    dueDate = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  } else {
-    const d = Math.min(dueDay, nextMonthEnd);
-    dueDate = `${nextYear}-${String(nextMonth).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  }
-
-  return { closingDate, dueDate };
 }
 
 async function getOrCreateInvoiceId(

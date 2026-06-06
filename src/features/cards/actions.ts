@@ -1,10 +1,11 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { creditCards } from "@/db/schema";
+import { creditCardInvoices, creditCards } from "@/db/schema";
 import { createClient } from "@/lib/supabase/server";
+import { computeInvoiceDates } from "./invoice-dates";
 import {
   createCardSchema,
   updateCardSchema,
@@ -70,6 +71,14 @@ export async function updateCardAction(id: string, input: UpdateCardInput): Prom
   const uid = await requireUserId();
   if (typeof uid !== "string") return { ok: false, error: uid.error };
 
+  const [current] = await db
+    .select({ closingDay: creditCards.closingDay, dueDay: creditCards.dueDay })
+    .from(creditCards)
+    .where(and(eq(creditCards.id, id), eq(creditCards.userId, uid)))
+    .limit(1);
+
+  if (!current) return { ok: false, error: "Cartão não encontrado" };
+
   const updates: Partial<typeof creditCards.$inferInsert> = { updatedAt: new Date() };
   if (parsed.data.name !== undefined) updates.name = parsed.data.name;
   if (parsed.data.brand !== undefined) updates.brand = parsed.data.brand || null;
@@ -81,16 +90,61 @@ export async function updateCardAction(id: string, input: UpdateCardInput): Prom
   if (parsed.data.color !== undefined) updates.color = parsed.data.color ?? null;
   if (parsed.data.icon !== undefined) updates.icon = parsed.data.icon ?? null;
 
-  const result = await db
+  await db
     .update(creditCards)
     .set(updates)
-    .where(and(eq(creditCards.id, id), eq(creditCards.userId, uid)))
-    .returning({ id: creditCards.id });
+    .where(and(eq(creditCards.id, id), eq(creditCards.userId, uid)));
 
-  if (result.length === 0) return { ok: false, error: "Cartão não encontrado" };
+  // Invoice closing/due dates are frozen at creation time from the card's
+  // closing_day/due_day. When those change, realign invoices that haven't
+  // closed yet so they reflect the new cycle; already-closed/paid faturas keep
+  // the dates they really closed on.
+  const newClosingDay = updates.closingDay ?? current.closingDay;
+  const newDueDay = updates.dueDay ?? current.dueDay;
+  if (newClosingDay !== current.closingDay || newDueDay !== current.dueDay) {
+    await realignOpenInvoiceDates(uid, id, newClosingDay, newDueDay);
+  }
 
   revalidate();
   return { ok: true, data: undefined };
+}
+
+// Recomputes closing_date/due_date for a card's invoices that have not closed
+// yet (closing date today or later) and are not fully paid. Past/paid invoices
+// are left untouched so history reflects when they actually closed.
+async function realignOpenInvoiceDates(
+  userId: string,
+  cardId: string,
+  closingDay: number,
+  dueDay: number,
+): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const invoices = await db
+    .select({
+      id: creditCardInvoices.id,
+      referenceMonth: creditCardInvoices.referenceMonth,
+    })
+    .from(creditCardInvoices)
+    .where(
+      and(
+        eq(creditCardInvoices.userId, userId),
+        eq(creditCardInvoices.creditCardId, cardId),
+        gte(creditCardInvoices.closingDate, today),
+        sql`(${creditCardInvoices.totalCents} = 0 OR ${creditCardInvoices.paidCents} < ${creditCardInvoices.totalCents})`,
+      ),
+    );
+
+  for (const invoice of invoices) {
+    const { closingDate, dueDate } = computeInvoiceDates(
+      invoice.referenceMonth,
+      closingDay,
+      dueDay,
+    );
+    await db
+      .update(creditCardInvoices)
+      .set({ closingDate, dueDate })
+      .where(eq(creditCardInvoices.id, invoice.id));
+  }
 }
 
 export async function setCardArchivedAction(id: string, archived: boolean): Promise<ActionResult> {
