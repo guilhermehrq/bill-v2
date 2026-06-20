@@ -2,6 +2,7 @@ import "server-only";
 import { and, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { recurrences, transactions } from "@/db/schema";
+import { insertSplits } from "@/features/transactions/category-splits";
 import { computeNextDateString } from "./queries";
 
 type Scope = { userId: string } | "all";
@@ -74,19 +75,27 @@ export async function generateUpcoming(
       if (r.endDate && next > r.endDate) break;
       if (r.maxOccurrences && generatedSoFar >= r.maxOccurrences) break;
 
-      await db.insert(transactions).values({
-        userId: r.userId,
-        type: r.type,
-        description: r.description,
-        amountCents: Number(r.amountCents),
-        date: next,
-        purchaseDate: next,
-        accountId: r.accountId ?? null,
-        creditCardId: r.creditCardId ?? null,
-        categoryId: r.categoryId ?? null,
-        recurrenceId: r.id,
-        isPaid: false,
-        tags: [],
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(transactions)
+          .values({
+            userId: r.userId,
+            type: r.type,
+            description: r.description,
+            amountCents: Number(r.amountCents),
+            date: next,
+            purchaseDate: next,
+            accountId: r.accountId ?? null,
+            creditCardId: r.creditCardId ?? null,
+            categoryId: r.categoryId ?? null,
+            recurrenceId: r.id,
+            isPaid: false,
+            tags: [],
+          })
+          .returning({ id: transactions.id });
+        await insertSplits(tx, r.userId, row!.id, [
+          { categoryId: r.categoryId ?? null, amountCents: Number(r.amountCents) },
+        ]);
       });
 
       createdCount += 1;
