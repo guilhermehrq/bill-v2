@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm";
 import { db } from "@/db";
 import { accounts, creditCards, transactions } from "@/db/schema";
+import { getUserSettings } from "@/features/settings/queries";
 
 export type StatementMode = "cashflow" | "all_entries";
 
@@ -67,6 +68,8 @@ export type TransactionListItem = {
   pairAccount: AccountRef | null;
   category: CategoryRef | null; // fatia principal (maior); null = sem categoria
   categories: CategoryRef[];
+  reimbursedCents: number; // total abated from this expense (0 in gross mode or if none)
+  reimbursementCount: number; // # of distinct expenses this reimbursement links to (0 otherwise)
 };
 
 const PAGE_SIZE = 50;
@@ -205,6 +208,38 @@ export async function searchTransactions(
     }
   }
 
+  const settings = await getUserSettings(userId);
+  const netMode = settings.reimbursementViewMode === "net";
+
+  const reimbursedByExpense = new Map<string, number>();
+  const linkedExpensesByReimb = new Map<string, Set<string>>();
+  if (netMode && txIds.length > 0) {
+    const allocRows = await db.execute(sql`
+      SELECT reimbursement_transaction_id, expense_transaction_id, amount_cents
+      FROM reimbursement_allocations
+      WHERE user_id = ${userId}
+        AND (reimbursement_transaction_id IN (${sql.join(
+          txIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+          OR expense_transaction_id IN (${sql.join(
+            txIds.map((id) => sql`${id}`),
+            sql`, `,
+          )}))
+    `);
+    for (const r of allocRows) {
+      const exp = r.expense_transaction_id as string;
+      const reimb = r.reimbursement_transaction_id as string;
+      reimbursedByExpense.set(exp, (reimbursedByExpense.get(exp) ?? 0) + Number(r.amount_cents));
+      let set = linkedExpensesByReimb.get(reimb);
+      if (!set) {
+        set = new Set<string>();
+        linkedExpensesByReimb.set(reimb, set);
+      }
+      set.add(exp);
+    }
+  }
+
   // For visible transfers, fetch the paired account in one extra query.
   const pairIds = rows
     .filter((r) => r.type === "transfer" && r.transferPairId)
@@ -261,6 +296,8 @@ export async function searchTransactions(
     pairAccount: r.transferPairId ? (pairAccountByPairId.get(r.transferPairId) ?? null) : null,
     categories: catByTx.get(r.id) ?? [],
     category: (catByTx.get(r.id) ?? [])[0] ?? null,
+    reimbursedCents: reimbursedByExpense.get(r.id) ?? 0,
+    reimbursementCount: linkedExpensesByReimb.get(r.id)?.size ?? 0,
   }));
 
   return {
@@ -355,6 +392,8 @@ export async function getTransactionById(
     pairAccount: null,
     categories,
     category: categories[0] ?? null,
+    reimbursedCents: 0,
+    reimbursementCount: 0,
   };
 }
 
