@@ -8,12 +8,26 @@ const baseFields = {
   tags: z.array(z.string().trim().min(1)).default([]),
 };
 
+const splitItem = z.object({
+  categoryId: z.string().uuid().nullable(),
+  amountCents: z.number().int().positive(),
+});
+
+function validateCategories(d: { amountCents: number; categories: z.infer<typeof splitItem>[] }) {
+  const sum = d.categories.reduce((s, c) => s + c.amountCents, 0);
+  if (sum !== d.amountCents) return false;
+  const ids = d.categories.map((c) => c.categoryId);
+  if (new Set(ids).size !== ids.length) return false; // sem duplicados (inclui 2x null)
+  if (d.categories.length > 1 && ids.some((id) => id === null)) return false; // split exige categoria
+  return true;
+}
+
 export const createIncomeOrExpenseSchema = z
   .object({
     type: z.enum(["income", "expense"]),
     accountId: z.string().uuid().nullable().optional(),
     creditCardId: z.string().uuid().nullable().optional(),
-    categoryId: z.string().uuid().nullable().optional(),
+    categories: z.array(splitItem).min(1, "Informe ao menos uma categoria"),
     invoiceId: z.string().uuid().nullable().optional(),
     isPaid: z.boolean().default(true),
     installmentTotal: z.number().int().min(1).max(24).optional(),
@@ -32,7 +46,11 @@ export const createIncomeOrExpenseSchema = z
       message: "Parcelamento só vale para despesas no cartão",
       path: ["installmentTotal"],
     },
-  );
+  )
+  .refine(validateCategories, {
+    message: "A soma das categorias precisa ser igual ao valor total, sem repetir categoria",
+    path: ["categories"],
+  });
 export type CreateIncomeOrExpenseInput = z.infer<typeof createIncomeOrExpenseSchema>;
 
 export const createTransferSchema = z
@@ -60,7 +78,7 @@ export const updateTransactionSchema = z.object({
   accountId: z.string().uuid().nullable().optional(),
   creditCardId: z.string().uuid().nullable().optional(),
   invoiceId: z.string().uuid().nullable().optional(),
-  categoryId: z.string().uuid().nullable().optional(),
+  categories: z.array(splitItem).min(1).optional(),
   isPaid: z.boolean().optional(),
   notes: z.string().trim().nullable().optional(),
   tags: z.array(z.string().trim().min(1)).optional(),
