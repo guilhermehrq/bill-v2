@@ -15,11 +15,14 @@ import {
   createIncomeOrExpenseSchema,
   createTransferSchema,
   updateTransactionSchema,
+  reimbursementAllocationsInputSchema,
   type CreateTransactionInput,
   type UpdateTransactionInput,
 } from "./schemas";
 import { buildInstallmentSplits, type SplitInput } from "./split-amounts";
 import { insertSplits, replaceSplits, primaryCategoryId } from "./category-splits";
+import { validateAllocations } from "./reimbursements";
+import { loadExpenseSplitsByIds, replaceAllocationsForReimbursement } from "./allocation-writes";
 
 type ActionResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -495,6 +498,62 @@ export async function duplicateTransactionAction(
 
   revalidate();
   return { ok: true, data: { id: newId } };
+}
+
+export async function saveReimbursementAllocationsAction(raw: unknown): Promise<ActionResult> {
+  const uid = await requireUserId();
+  if (typeof uid !== "string") return { ok: false, error: uid.error };
+
+  const parsed = reimbursementAllocationsInputSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "Dados inválidos." };
+  const { reimbursementTransactionId, allocations } = parsed.data;
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const ids = [reimbursementTransactionId, ...allocations.map((a) => a.expenseTransactionId)];
+      const txRows = await tx
+        .select({
+          id: transactions.id,
+          type: transactions.type,
+          amountCents: transactions.amountCents,
+        })
+        .from(transactions)
+        .where(and(eq(transactions.userId, uid), inArray(transactions.id, ids)));
+      const byId = new Map(txRows.map((t) => [t.id, t]));
+
+      const reimb = byId.get(reimbursementTransactionId);
+      if (!reimb || reimb.type !== "income") {
+        return { ok: false, error: "O reembolso precisa ser uma entrada (receita) sua." } as const;
+      }
+      for (const a of allocations) {
+        const exp = byId.get(a.expenseTransactionId);
+        if (!exp || exp.type !== "expense") {
+          return { ok: false, error: "Só é possível vincular a despesas suas." } as const;
+        }
+      }
+
+      const expenseSplitsById = await loadExpenseSplitsByIds(
+        tx,
+        uid,
+        allocations.map((a) => a.expenseTransactionId),
+      );
+      const check = validateAllocations({
+        reimbursementAmountCents: Number(reimb.amountCents),
+        allocations,
+        expenseSplitsById,
+      });
+      if (!check.ok) return { ok: false, error: check.error } as const;
+
+      await replaceAllocationsForReimbursement(tx, uid, reimbursementTransactionId, allocations);
+      return { ok: true } as const;
+    });
+
+    if (!result.ok) return { ok: false, error: result.error };
+    revalidate();
+    return { ok: true, data: undefined };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Falha ao salvar reembolso" };
+  }
 }
 
 async function createInstallments(
