@@ -2,7 +2,11 @@ import "server-only";
 import { and, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { creditCardInvoices, transactions } from "@/db/schema";
-import type { CreditCardReportMode } from "@/features/settings/queries";
+import {
+  getUserSettings,
+  type CreditCardReportMode,
+  type ReimbursementViewMode,
+} from "@/features/settings/queries";
 import {
   NOT_INVOICE_PAYMENT_SQL,
   notInvoicePayment,
@@ -118,8 +122,50 @@ export async function loadReportData(
   const incomeCents = Number(summaryRow?.income ?? 0);
   const expenseCents = Number(summaryRow?.expense ?? 0);
 
-  const expenseRaw = await loadCategoryRowsByType(userId, from, to, bucket, "expense");
-  const incomeRaw = await loadCategoryRowsByType(userId, from, to, bucket, "income");
+  const { reimbursementViewMode } = await getUserSettings(userId);
+
+  let summaryIncome = incomeCents;
+  let summaryExpense = expenseCents;
+  if (reimbursementViewMode === "net") {
+    const expenseBucket =
+      mode === "installment_date"
+        ? sql`et.date`
+        : mode === "purchase_date"
+          ? sql`COALESCE(et.purchase_date, et.date)`
+          : sql`CASE WHEN et.credit_card_id IS NOT NULL AND ei.reference_month IS NOT NULL
+                THEN ei.reference_month ELSE et.date END`;
+    const [dedRow] = (await db.execute(sql`
+      SELECT
+        COALESCE(SUM(CASE WHEN et.is_paid AND et.type = 'expense'
+          AND ${expenseBucket} BETWEEN ${from}::date AND ${to}::date THEN ra.amount_cents ELSE 0 END), 0)::bigint AS exp,
+        COALESCE(SUM(CASE WHEN rt.is_paid AND rt.type = 'income'
+          AND rt.date BETWEEN ${from}::date AND ${to}::date THEN ra.amount_cents ELSE 0 END), 0)::bigint AS inc
+      FROM reimbursement_allocations ra
+      JOIN transactions et ON et.id = ra.expense_transaction_id
+      JOIN transactions rt ON rt.id = ra.reimbursement_transaction_id
+      LEFT JOIN credit_card_invoices ei ON ei.id = et.invoice_id
+      WHERE ra.user_id = ${userId}
+    `)) as unknown as [{ exp: number | string; inc: number | string }];
+    summaryExpense = Math.max(0, expenseCents - Number(dedRow?.exp ?? 0));
+    summaryIncome = Math.max(0, incomeCents - Number(dedRow?.inc ?? 0));
+  }
+
+  const expenseRaw = await loadCategoryRowsByType(
+    userId,
+    from,
+    to,
+    bucket,
+    "expense",
+    reimbursementViewMode,
+  );
+  const incomeRaw = await loadCategoryRowsByType(
+    userId,
+    from,
+    to,
+    bucket,
+    "income",
+    reimbursementViewMode,
+  );
 
   const toCategoryRow = (r: RawCategoryRow): CategoryRow => ({
     categoryId: r.categoryId,
@@ -179,9 +225,9 @@ export async function loadReportData(
     from,
     to,
     summary: {
-      incomeCents,
-      expenseCents,
-      netCents: incomeCents - expenseCents,
+      incomeCents: summaryIncome,
+      expenseCents: summaryExpense,
+      netCents: summaryIncome - summaryExpense,
       transactionCount: Number(summaryRow?.count ?? 0),
     },
     byCategory,
@@ -211,10 +257,20 @@ async function loadCategoryRowsByType(
   to: string,
   bucket: SQL<Date>,
   type: "expense" | "income",
+  reimbursementMode: ReimbursementViewMode,
 ): Promise<RawCategoryRow[]> {
   // No alias on transactions/credit_card_invoices: bucketDateExpr references
   // them by their full names, so aliasing would produce "invalid reference
   // to FROM-clause entry".
+  const deduction =
+    reimbursementMode === "net"
+      ? type === "expense"
+        ? sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
+              WHERE ra.expense_transaction_id = s.transaction_id
+                AND ra.category_id IS NOT DISTINCT FROM s.category_id), 0)`
+        : sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
+              WHERE ra.reimbursement_transaction_id = s.transaction_id), 0)`
+      : sql``;
   const rows = await db.execute(sql`
     SELECT
       c.id AS category_id,
@@ -225,7 +281,7 @@ async function loadCategoryRowsByType(
       p.name AS parent_name,
       p.color AS parent_color,
       p.icon AS parent_icon,
-      SUM(s.amount_cents)::bigint AS total_cents,
+      SUM(GREATEST(s.amount_cents ${deduction}, 0))::bigint AS total_cents,
       COUNT(*)::int AS count
     FROM transactions
     JOIN transaction_category_splits s ON s.transaction_id = transactions.id
