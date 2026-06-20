@@ -45,7 +45,19 @@ export async function loadCategoryReportTransactionsAction(
   }
 
   const settings = await getUserSettings(user.id);
+  const netMode = settings.reimbursementViewMode === "net";
   const bucket = bucketDateExpr(settings.creditCardReportMode);
+
+  const deduction = netMode
+    ? input.type === "expense"
+      ? sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
+              WHERE ra.expense_transaction_id = s.transaction_id
+                AND ra.category_id IS NOT DISTINCT FROM s.category_id
+                AND ra.user_id = ${user.id}), 0)`
+      : sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
+              WHERE ra.reimbursement_transaction_id = s.transaction_id
+                AND ra.user_id = ${user.id}), 0)`
+    : sql``;
 
   const categoryClause =
     input.categoryId === null
@@ -56,7 +68,7 @@ export async function loadCategoryReportTransactionsAction(
     SELECT
       transactions.id,
       transactions.description,
-      s.amount_cents AS amount_cents,
+      GREATEST(s.amount_cents ${deduction}, 0) AS amount_cents,
       transactions.type,
       transactions.date,
       transactions.installment_number,
