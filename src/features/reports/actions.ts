@@ -49,14 +49,14 @@ export async function loadCategoryReportTransactionsAction(
 
   const categoryClause =
     input.categoryId === null
-      ? sql`transactions.category_id IS NULL`
-      : sql`transactions.category_id = ${input.categoryId}`;
+      ? sql`s.category_id IS NULL`
+      : sql`s.category_id = ${input.categoryId}`;
 
   const rows = await db.execute(sql`
     SELECT
       transactions.id,
       transactions.description,
-      transactions.amount_cents,
+      s.amount_cents AS amount_cents,
       transactions.type,
       transactions.date,
       transactions.installment_number,
@@ -64,6 +64,7 @@ export async function loadCategoryReportTransactionsAction(
       accounts.name AS account_name,
       credit_cards.name AS card_name
     FROM transactions
+    JOIN transaction_category_splits s ON s.transaction_id = transactions.id
     LEFT JOIN accounts ON accounts.id = transactions.account_id
     LEFT JOIN credit_cards ON credit_cards.id = transactions.credit_card_id
     LEFT JOIN credit_card_invoices ON credit_card_invoices.id = transactions.invoice_id
