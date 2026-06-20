@@ -225,10 +225,11 @@ async function loadCategoryRowsByType(
       p.name AS parent_name,
       p.color AS parent_color,
       p.icon AS parent_icon,
-      SUM(transactions.amount_cents)::bigint AS total_cents,
+      SUM(s.amount_cents)::bigint AS total_cents,
       COUNT(*)::int AS count
     FROM transactions
-    LEFT JOIN categories c ON c.id = transactions.category_id
+    JOIN transaction_category_splits s ON s.transaction_id = transactions.id
+    LEFT JOIN categories c ON c.id = s.category_id
     LEFT JOIN categories p ON p.id = c.parent_id
     LEFT JOIN credit_card_invoices ON credit_card_invoices.id = transactions.invoice_id
     WHERE transactions.user_id = ${userId}
@@ -237,7 +238,7 @@ async function loadCategoryRowsByType(
       AND ${NOT_INVOICE_PAYMENT_SQL}
       AND ${bucket} BETWEEN ${from}::date AND ${to}::date
     GROUP BY c.id, c.parent_id, c.name, c.color, c.icon, p.name, p.color, p.icon
-    ORDER BY SUM(transactions.amount_cents) DESC
+    ORDER BY SUM(s.amount_cents) DESC
   `);
 
   return rows.map<RawCategoryRow>((r) => ({

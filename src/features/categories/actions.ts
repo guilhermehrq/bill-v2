@@ -3,7 +3,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { categories, transactions } from "@/db/schema";
+import { categories, transactionCategorySplits } from "@/db/schema";
 import { createClient } from "@/lib/supabase/server";
 import {
   createCategorySchema,
@@ -158,13 +158,13 @@ export async function deleteCategoryAction(id: string): Promise<ActionResult> {
     };
   }
 
-  // Block delete if there are transactions; force user to merge first.
+  // Block delete if there are splits referencing this category; force user to merge first.
   const [{ count }] = (await db
     .select({ count: sql<number>`COUNT(*)::int` })
-    .from(transactions)
-    .where(and(eq(transactions.userId, uid), eq(transactions.categoryId, id)))) as [
-    { count: number },
-  ];
+    .from(transactionCategorySplits)
+    .where(
+      and(eq(transactionCategorySplits.userId, uid), eq(transactionCategorySplits.categoryId, id)),
+    )) as [{ count: number }];
 
   if (Number(count) > 0) {
     return {
@@ -223,10 +223,40 @@ export async function mergeCategoryAction(input: MergeCategoryInput): Promise<Ac
   }
 
   await db.transaction(async (tx) => {
-    await tx
-      .update(transactions)
-      .set({ categoryId: parsed.data.targetId, updatedAt: new Date() })
-      .where(and(eq(transactions.userId, uid), eq(transactions.categoryId, parsed.data.sourceId)));
+    // 1) Para transações que já têm split no destino E na origem: somar no destino.
+    await tx.execute(sql`
+      UPDATE transaction_category_splits dst
+      SET amount_cents = dst.amount_cents + src.amount_cents, updated_at = now()
+      FROM transaction_category_splits src
+      WHERE src.user_id = ${uid}
+        AND dst.user_id = ${uid}
+        AND src.category_id = ${parsed.data.sourceId}
+        AND dst.category_id = ${parsed.data.targetId}
+        AND src.transaction_id = dst.transaction_id
+    `);
+    // 2) Apagar os splits de origem que foram somados (já existia destino).
+    await tx.execute(sql`
+      DELETE FROM transaction_category_splits src
+      WHERE src.user_id = ${uid}
+        AND src.category_id = ${parsed.data.sourceId}
+        AND EXISTS (
+          SELECT 1 FROM transaction_category_splits dst
+          WHERE dst.user_id = ${uid}
+            AND dst.category_id = ${parsed.data.targetId}
+            AND dst.transaction_id = src.transaction_id
+        )
+    `);
+    // 3) Os splits de origem restantes (sem destino na mesma transação): reapontar.
+    await tx.execute(sql`
+      UPDATE transaction_category_splits
+      SET category_id = ${parsed.data.targetId}, updated_at = now()
+      WHERE user_id = ${uid} AND category_id = ${parsed.data.sourceId}
+    `);
+    // 4) Dual-write (Fase 1): manter transactions.category_id coerente.
+    await tx.execute(sql`
+      UPDATE transactions SET category_id = ${parsed.data.targetId}, updated_at = now()
+      WHERE user_id = ${uid} AND category_id = ${parsed.data.sourceId}
+    `);
 
     // Re-parent direct children of source to target (keeps subcategories)
     await tx

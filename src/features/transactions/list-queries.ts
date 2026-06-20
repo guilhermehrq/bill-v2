@@ -14,9 +14,8 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
-import { accounts, categories, creditCards, transactions } from "@/db/schema";
+import { accounts, creditCards, transactions } from "@/db/schema";
 
 export type StatementMode = "cashflow" | "all_entries";
 
@@ -39,6 +38,17 @@ export type AccountRef = {
   icon: string | null;
 };
 
+export type CategoryRef = {
+  id: string | null;
+  name: string;
+  color: string | null;
+  icon: string | null;
+  parentName: string | null;
+  parentColor: string | null;
+  parentIcon: string | null;
+  amountCents: number;
+};
+
 export type TransactionListItem = {
   id: string;
   description: string;
@@ -55,15 +65,8 @@ export type TransactionListItem = {
   account: AccountRef | null;
   card: { id: string; name: string; color: string | null; icon: string | null } | null;
   pairAccount: AccountRef | null;
-  category: {
-    id: string;
-    name: string;
-    color: string | null;
-    icon: string | null;
-    parentName: string | null;
-    parentColor: string | null;
-    parentIcon: string | null;
-  } | null;
+  category: CategoryRef | null; // fatia principal (maior); null = sem categoria
+  categories: CategoryRef[];
 };
 
 const PAGE_SIZE = 50;
@@ -73,8 +76,6 @@ export async function searchTransactions(
   filters: TransactionFilters,
   page = 0,
 ): Promise<{ items: TransactionListItem[]; hasMore: boolean; total: number }> {
-  const parent = alias(categories, "parent_category");
-
   const clauses: SQL[] = [eq(transactions.userId, userId)];
 
   if (filters.from) clauses.push(gte(transactions.date, filters.from));
@@ -87,8 +88,16 @@ export async function searchTransactions(
     clauses.push(inArray(transactions.creditCardId, filters.cardIds));
   if (filters.invoiceIds && filters.invoiceIds.length > 0)
     clauses.push(inArray(transactions.invoiceId, filters.invoiceIds));
-  if (filters.categoryIds && filters.categoryIds.length > 0)
-    clauses.push(inArray(transactions.categoryId, filters.categoryIds));
+  if (filters.categoryIds && filters.categoryIds.length > 0) {
+    clauses.push(sql`EXISTS (
+      SELECT 1 FROM transaction_category_splits tcs
+      WHERE tcs.transaction_id = ${transactions.id}
+        AND tcs.category_id IN (${sql.join(
+          filters.categoryIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+    )`);
+  }
   if (filters.search && filters.search.trim().length > 0) {
     const term = filters.search.trim();
     clauses.push(
@@ -152,23 +161,49 @@ export async function searchTransactions(
       cardName: creditCards.name,
       cardColor: creditCards.color,
       cardIcon: creditCards.icon,
-      categoryId: categories.id,
-      categoryName: categories.name,
-      categoryColor: categories.color,
-      categoryIcon: categories.icon,
-      parentCategoryName: parent.name,
-      parentCategoryColor: parent.color,
-      parentCategoryIcon: parent.icon,
     })
     .from(transactions)
     .leftJoin(accounts, eq(transactions.accountId, accounts.id))
     .leftJoin(creditCards, eq(transactions.creditCardId, creditCards.id))
-    .leftJoin(categories, eq(transactions.categoryId, categories.id))
-    .leftJoin(parent, eq(categories.parentId, parent.id))
     .where(where)
     .orderBy(desc(transactions.date), desc(transactions.createdAt))
     .limit(PAGE_SIZE)
     .offset(page * PAGE_SIZE);
+
+  // Fetch category splits for all transactions on this page.
+  const txIds = rows.map((r) => r.id);
+  const catByTx = new Map<string, CategoryRef[]>();
+  if (txIds.length > 0) {
+    const splitRows = await db.execute(sql`
+      SELECT s.transaction_id, s.amount_cents,
+             c.id AS category_id, c.name AS name, c.color AS color, c.icon AS icon,
+             p.name AS parent_name, p.color AS parent_color, p.icon AS parent_icon
+      FROM transaction_category_splits s
+      LEFT JOIN categories c ON c.id = s.category_id
+      LEFT JOIN categories p ON p.id = c.parent_id
+      WHERE s.user_id = ${userId}
+        AND s.transaction_id IN (${sql.join(
+          txIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+      ORDER BY s.amount_cents DESC
+    `);
+    for (const r of splitRows) {
+      const tid = r.transaction_id as string;
+      const list = catByTx.get(tid) ?? [];
+      list.push({
+        id: (r.category_id as string | null) ?? null,
+        name: (r.name as string | null) ?? "Sem categoria",
+        color: (r.color as string | null) ?? null,
+        icon: (r.icon as string | null) ?? null,
+        parentName: (r.parent_name as string | null) ?? null,
+        parentColor: (r.parent_color as string | null) ?? null,
+        parentIcon: (r.parent_icon as string | null) ?? null,
+        amountCents: Number(r.amount_cents),
+      });
+      catByTx.set(tid, list);
+    }
+  }
 
   // For visible transfers, fetch the paired account in one extra query.
   const pairIds = rows
@@ -224,17 +259,8 @@ export async function searchTransactions(
       ? { id: r.cardId, name: r.cardName!, color: r.cardColor, icon: r.cardIcon }
       : null,
     pairAccount: r.transferPairId ? (pairAccountByPairId.get(r.transferPairId) ?? null) : null,
-    category: r.categoryId
-      ? {
-          id: r.categoryId,
-          name: r.categoryName!,
-          color: r.categoryColor,
-          icon: r.categoryIcon,
-          parentName: r.parentCategoryName ?? null,
-          parentColor: r.parentCategoryColor ?? null,
-          parentIcon: r.parentCategoryIcon ?? null,
-        }
-      : null,
+    categories: catByTx.get(r.id) ?? [],
+    category: (catByTx.get(r.id) ?? [])[0] ?? null,
   }));
 
   return {
@@ -248,7 +274,6 @@ export async function getTransactionById(
   userId: string,
   id: string,
 ): Promise<TransactionListItem | null> {
-  const parent = alias(categories, "parent_category");
   const [row] = await db
     .select({
       id: transactions.id,
@@ -271,23 +296,37 @@ export async function getTransactionById(
       cardName: creditCards.name,
       cardColor: creditCards.color,
       cardIcon: creditCards.icon,
-      categoryId: categories.id,
-      categoryName: categories.name,
-      categoryColor: categories.color,
-      categoryIcon: categories.icon,
-      parentCategoryName: parent.name,
-      parentCategoryColor: parent.color,
-      parentCategoryIcon: parent.icon,
     })
     .from(transactions)
     .leftJoin(accounts, eq(transactions.accountId, accounts.id))
     .leftJoin(creditCards, eq(transactions.creditCardId, creditCards.id))
-    .leftJoin(categories, eq(transactions.categoryId, categories.id))
-    .leftJoin(parent, eq(categories.parentId, parent.id))
     .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
     .limit(1);
 
   if (!row) return null;
+
+  // Fetch category splits for this transaction.
+  const splitRows = await db.execute(sql`
+    SELECT s.transaction_id, s.amount_cents,
+           c.id AS category_id, c.name AS name, c.color AS color, c.icon AS icon,
+           p.name AS parent_name, p.color AS parent_color, p.icon AS parent_icon
+    FROM transaction_category_splits s
+    LEFT JOIN categories c ON c.id = s.category_id
+    LEFT JOIN categories p ON p.id = c.parent_id
+    WHERE s.user_id = ${userId}
+      AND s.transaction_id = ${id}
+    ORDER BY s.amount_cents DESC
+  `);
+  const categories: CategoryRef[] = splitRows.map((r) => ({
+    id: (r.category_id as string | null) ?? null,
+    name: (r.name as string | null) ?? "Sem categoria",
+    color: (r.color as string | null) ?? null,
+    icon: (r.icon as string | null) ?? null,
+    parentName: (r.parent_name as string | null) ?? null,
+    parentColor: (r.parent_color as string | null) ?? null,
+    parentIcon: (r.parent_icon as string | null) ?? null,
+    amountCents: Number(r.amount_cents),
+  }));
 
   return {
     id: row.id,
@@ -314,17 +353,8 @@ export async function getTransactionById(
       ? { id: row.cardId, name: row.cardName!, color: row.cardColor, icon: row.cardIcon }
       : null,
     pairAccount: null,
-    category: row.categoryId
-      ? {
-          id: row.categoryId,
-          name: row.categoryName!,
-          color: row.categoryColor,
-          icon: row.categoryIcon,
-          parentName: row.parentCategoryName ?? null,
-          parentColor: row.parentCategoryColor ?? null,
-          parentIcon: row.parentCategoryIcon ?? null,
-        }
-      : null,
+    categories,
+    category: categories[0] ?? null,
   };
 }
 

@@ -71,6 +71,13 @@
       "when": 1777845865752,
       "tag": "0009_shallow_triathlon",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1781965044099,
+      "tag": "0010_rainy_captain_flint",
+      "breakpoints": true
     }
   ]
 }
