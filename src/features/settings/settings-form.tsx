@@ -14,7 +14,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { updateUserSettingsAction } from "./actions";
-import { CREDIT_CARD_MODE_LABELS, type CreditCardReportMode, type UserSettings } from "./constants";
+import {
+  CREDIT_CARD_MODE_LABELS,
+  REIMBURSEMENT_VIEW_MODE_LABELS,
+  type CreditCardReportMode,
+  type ReimbursementViewMode,
+  type UserSettings,
+} from "./constants";
 
 type Theme = UserSettings["theme"];
 type Density = UserSettings["density"];
@@ -31,11 +37,15 @@ export function SettingsForm({ initial }: Props) {
   );
   const [theme, setTheme] = useState<Theme>(initial.theme);
   const [density, setDensity] = useState<Density>(initial.density);
+  const [reimbursementViewMode, setReimbursementViewMode] = useState<ReimbursementViewMode>(
+    initial.reimbursementViewMode,
+  );
 
   const isDirty =
     creditCardReportMode !== initial.creditCardReportMode ||
     theme !== initial.theme ||
-    density !== initial.density;
+    density !== initial.density ||
+    reimbursementViewMode !== initial.reimbursementViewMode;
 
   function handleSubmit() {
     setError(null);
@@ -44,6 +54,7 @@ export function SettingsForm({ initial }: Props) {
         creditCardReportMode,
         theme,
         density,
+        reimbursementViewMode,
       });
       if (!result.ok) {
         setError(result.error);
@@ -54,6 +65,7 @@ export function SettingsForm({ initial }: Props) {
   }
 
   const modeInfo = CREDIT_CARD_MODE_LABELS[creditCardReportMode];
+  const reimbInfo = REIMBURSEMENT_VIEW_MODE_LABELS[reimbursementViewMode];
 
   return (
     <div className="space-y-6">
@@ -104,6 +116,49 @@ export function SettingsForm({ initial }: Props) {
             </SelectContent>
           </Select>
           <p className="text-muted-foreground text-xs">{modeInfo.description}</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Reembolsos</CardTitle>
+          <CardDescription>
+            Como reembolsos de despesas compartilhadas afetam relatórios, orçamentos e dashboard.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Label htmlFor="reimb-mode">Visão</Label>
+          <Select
+            value={reimbursementViewMode}
+            onValueChange={(v) => setReimbursementViewMode(v as ReimbursementViewMode)}
+            items={(
+              Object.entries(REIMBURSEMENT_VIEW_MODE_LABELS) as Array<
+                [
+                  ReimbursementViewMode,
+                  (typeof REIMBURSEMENT_VIEW_MODE_LABELS)[ReimbursementViewMode],
+                ]
+              >
+            ).map(([value, info]) => ({ value, label: info.label }))}
+          >
+            <SelectTrigger id="reimb-mode">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(
+                Object.entries(REIMBURSEMENT_VIEW_MODE_LABELS) as Array<
+                  [
+                    ReimbursementViewMode,
+                    (typeof REIMBURSEMENT_VIEW_MODE_LABELS)[ReimbursementViewMode],
+                  ]
+                >
+              ).map(([value, info]) => (
+                <SelectItem key={value} value={value}>
+                  {info.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-muted-foreground text-xs">{reimbInfo.description}</p>
         </CardContent>
       </Card>
 

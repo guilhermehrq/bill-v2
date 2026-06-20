@@ -34,6 +34,9 @@ export async function updateUserSettingsAction(input: UpdateSettingsInput): Prom
   if (parsed.data.statementViewMode !== undefined) {
     updates.statementViewMode = parsed.data.statementViewMode;
   }
+  if (parsed.data.reimbursementViewMode !== undefined) {
+    updates.reimbursementViewMode = parsed.data.reimbursementViewMode;
+  }
   if (parsed.data.theme !== undefined) updates.theme = parsed.data.theme;
   if (parsed.data.density !== undefined) updates.density = parsed.data.density;
   if (parsed.data.budgetAlertThresholds !== undefined) {
