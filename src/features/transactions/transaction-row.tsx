@@ -56,6 +56,7 @@ export function TransactionRow({ transaction: t }: Props) {
       : "";
 
   const sourceLabel = t.account?.name ?? t.card?.name ?? null;
+  const reimbursementLabel = describeReimbursement(t);
 
   function handleTogglePaid() {
     startTransition(async () => {
@@ -101,6 +102,9 @@ export function TransactionRow({ transaction: t }: Props) {
             <StatusIcon t={t} />
           </div>
           <p className="text-muted-foreground truncate text-xs">{describeMeta(t, sourceLabel)}</p>
+          {reimbursementLabel && (
+            <p className="text-income/80 truncate text-xs">{reimbursementLabel}</p>
+          )}
         </div>
         <p className={cn("tabular shrink-0 text-sm font-semibold", amountClass)}>{amountLabel}</p>
       </button>
@@ -216,4 +220,18 @@ function describeMeta(t: TransactionListItem, source: string | null): string {
     : "Sem categoria";
 
   return source ? `${cat} · ${source}` : cat;
+}
+
+// Net-view badge: shows how much of an expense was reimbursed (and its net), or
+// how many expenses a reimbursement covers. The driving fields are populated
+// only in net mode, so the badge is naturally absent in gross mode.
+function describeReimbursement(t: TransactionListItem): string | null {
+  if (t.type === "expense" && t.reimbursedCents > 0) {
+    return `↩ reembolsado ${format(t.reimbursedCents)} · líquido ${format(t.amountCents - t.reimbursedCents)}`;
+  }
+  if (t.type === "income" && t.reimbursementCount > 0) {
+    const n = t.reimbursementCount;
+    return `↩ reembolso · ${n} ${n === 1 ? "despesa" : "despesas"}`;
+  }
+  return null;
 }
