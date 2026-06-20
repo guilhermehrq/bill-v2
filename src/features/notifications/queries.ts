@@ -6,6 +6,7 @@ import {
   DEFAULT_BUDGET_ALERT_THRESHOLDS,
   type CreditCardReportMode,
 } from "@/features/settings/constants";
+import { getUserSettings } from "@/features/settings/queries";
 
 export type BillNotification = {
   kind: "bill";
@@ -158,6 +159,15 @@ async function loadBudgetAlerts(
   const monthEnd = toLastOfMonth(now);
   const bucketSQL = bucketExprInSubquery(mode);
 
+  const { reimbursementViewMode } = await getUserSettings(userId);
+  const deduction =
+    reimbursementViewMode === "net"
+      ? sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
+          WHERE ra.expense_transaction_id = s.transaction_id
+            AND ra.category_id IS NOT DISTINCT FROM s.category_id
+            AND ra.user_id = ${userId}), 0)`
+      : sql``;
+
   const rows = await db.execute(sql`
     SELECT
       b.id,
@@ -166,7 +176,7 @@ async function loadBudgetAlerts(
       p.name AS parent_name,
       b.amount_cents::bigint AS amount_cents,
       COALESCE((
-        SELECT SUM(s.amount_cents)
+        SELECT SUM(GREATEST(s.amount_cents ${deduction}, 0))
         FROM transactions t
         JOIN transaction_category_splits s ON s.transaction_id = t.id
         LEFT JOIN categories tc ON tc.id = s.category_id
