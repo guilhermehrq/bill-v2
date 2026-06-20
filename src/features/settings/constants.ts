@@ -1,9 +1,11 @@
 export type CreditCardReportMode = "invoice_date" | "purchase_date" | "installment_date";
 export type StatementViewMode = "cashflow" | "all_entries";
+export type ReimbursementViewMode = "net" | "gross";
 
 export type UserSettings = {
   creditCardReportMode: CreditCardReportMode;
   statementViewMode: StatementViewMode;
+  reimbursementViewMode: ReimbursementViewMode;
   theme: "system" | "light" | "dark";
   density: "comfortable" | "compact";
   timezone: string;
@@ -18,6 +20,7 @@ export const DEFAULT_BUDGET_ALERT_THRESHOLDS: readonly number[] = [50, 80, 100];
 export const DEFAULT_SETTINGS: UserSettings = {
   creditCardReportMode: "purchase_date",
   statementViewMode: "all_entries",
+  reimbursementViewMode: "net",
   theme: "system",
   density: "comfortable",
   timezone: "America/Sao_Paulo",
@@ -42,6 +45,24 @@ export const STATEMENT_VIEW_MODE_LABELS: Record<
     short: "todos os lançamentos",
     description:
       "Tudo que você lançou, incluindo compras individuais no cartão. Faturas e pagamentos não aparecem para evitar duplicação.",
+  },
+};
+
+export const REIMBURSEMENT_VIEW_MODE_LABELS: Record<
+  ReimbursementViewMode,
+  { label: string; short: string; description: string }
+> = {
+  net: {
+    label: "Líquido (real)",
+    short: "valor líquido",
+    description:
+      "Reembolsos abatem as despesas. Você vê quanto de fato pagou em cada categoria; reembolsos não entram em receitas.",
+  },
+  gross: {
+    label: "Bruto",
+    short: "valor bruto",
+    description:
+      "Despesas no valor cheio e reembolsos como receita. Ignora os vínculos de reembolso.",
   },
 };
 

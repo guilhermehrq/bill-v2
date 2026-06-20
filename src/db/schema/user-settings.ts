@@ -9,7 +9,13 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { authUsers } from "./_auth";
-import { creditCardReportMode, densityMode, statementViewMode, themeMode } from "./_enums";
+import {
+  creditCardReportMode,
+  densityMode,
+  reimbursementViewMode,
+  statementViewMode,
+  themeMode,
+} from "./_enums";
 
 // 1:1 with auth.users — row created by trigger on signup.
 // user_id is both FK to auth.users AND carries a unique index.
@@ -24,6 +30,9 @@ export const userSettings = pgTable(
       .default("purchase_date")
       .notNull(),
     statementViewMode: statementViewMode("statement_view_mode").default("all_entries").notNull(),
+    reimbursementViewMode: reimbursementViewMode("reimbursement_view_mode")
+      .default("net")
+      .notNull(),
     theme: themeMode().default("system").notNull(),
     density: densityMode().default("comfortable").notNull(),
     defaultCurrency: text("default_currency").default("BRL").notNull(),

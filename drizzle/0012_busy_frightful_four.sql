@@ -1,0 +1,2 @@
+CREATE TYPE "public"."reimbursement_view_mode" AS ENUM('net', 'gross');--> statement-breakpoint
+ALTER TABLE "user_settings" ADD COLUMN "reimbursement_view_mode" "reimbursement_view_mode" DEFAULT 'net' NOT NULL;

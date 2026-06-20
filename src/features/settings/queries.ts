@@ -6,8 +6,10 @@ import { DEFAULT_SETTINGS, type UserSettings } from "./constants";
 
 export {
   CREDIT_CARD_MODE_LABELS,
+  REIMBURSEMENT_VIEW_MODE_LABELS,
   STATEMENT_VIEW_MODE_LABELS,
   type CreditCardReportMode,
+  type ReimbursementViewMode,
   type StatementViewMode,
   type UserSettings,
 } from "./constants";
@@ -19,6 +21,7 @@ export async function getUserSettings(userId: string): Promise<UserSettings> {
     .select({
       creditCardReportMode: userSettings.creditCardReportMode,
       statementViewMode: userSettings.statementViewMode,
+      reimbursementViewMode: userSettings.reimbursementViewMode,
       theme: userSettings.theme,
       density: userSettings.density,
       timezone: userSettings.timezone,
@@ -36,6 +39,7 @@ export async function getUserSettings(userId: string): Promise<UserSettings> {
   return {
     creditCardReportMode: row.creditCardReportMode,
     statementViewMode: row.statementViewMode,
+    reimbursementViewMode: row.reimbursementViewMode,
     theme: row.theme,
     density: row.density,
     timezone: row.timezone,
