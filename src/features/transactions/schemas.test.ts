@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createIncomeOrExpenseSchema } from "./schemas";
+import { createIncomeOrExpenseSchema, reimbursementAllocationsInputSchema } from "./schemas";
 
 const base = {
   type: "expense" as const,
@@ -57,5 +57,34 @@ describe("createIncomeOrExpenseSchema categories", () => {
       ],
     });
     expect(r.success).toBe(false);
+  });
+});
+
+describe("reimbursementAllocationsInputSchema", () => {
+  const reimbId = "44444444-4444-4444-4444-444444444444";
+  const expId = "55555555-5555-5555-5555-555555555555";
+
+  it("accepts valid allocations", () => {
+    const r = reimbursementAllocationsInputSchema.safeParse({
+      reimbursementTransactionId: reimbId,
+      allocations: [{ expenseTransactionId: expId, categoryId: null, amountCents: 500 }],
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("rejects non-positive amounts", () => {
+    const r = reimbursementAllocationsInputSchema.safeParse({
+      reimbursementTransactionId: reimbId,
+      allocations: [{ expenseTransactionId: expId, categoryId: null, amountCents: 0 }],
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("accepts an empty allocations array (clearing all links)", () => {
+    const r = reimbursementAllocationsInputSchema.safeParse({
+      reimbursementTransactionId: reimbId,
+      allocations: [],
+    });
+    expect(r.success).toBe(true);
   });
 });

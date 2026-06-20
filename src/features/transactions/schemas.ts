@@ -84,3 +84,16 @@ export const updateTransactionSchema = z.object({
   tags: z.array(z.string().trim().min(1)).optional(),
 });
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>;
+
+export const allocationItem = z.object({
+  expenseTransactionId: z.string().uuid(),
+  categoryId: z.string().uuid().nullable(),
+  amountCents: z.number().int().positive(),
+});
+export type AllocationItem = z.infer<typeof allocationItem>;
+
+export const reimbursementAllocationsInputSchema = z.object({
+  reimbursementTransactionId: z.string().uuid(),
+  allocations: z.array(allocationItem).default([]),
+});
+export type ReimbursementAllocationsInput = z.infer<typeof reimbursementAllocationsInputSchema>;
