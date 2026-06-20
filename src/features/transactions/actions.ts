@@ -242,16 +242,56 @@ export async function updateTransactionAction(
           .where(and(inArray(transactions.id, targetIds), eq(transactions.userId, uid)));
       }
 
-      if (existing.type !== "transfer" && parsed.data.categories !== undefined) {
-        const cats = parsed.data.categories;
-        const finalAmount = parsed.data.amountCents ?? Number(existing.amountCents);
-        const sum = cats.reduce((s, c) => s + c.amountCents, 0);
-        if (sum !== finalAmount) throw new Error("Soma das categorias difere do valor total");
-        await replaceSplits(tx, uid, id, cats);
-        await tx
-          .update(transactions)
-          .set({ categoryId: primaryCategoryId(cats), updatedAt: new Date() })
-          .where(and(eq(transactions.id, id), eq(transactions.userId, uid)));
+      if (existing.type !== "transfer") {
+        if (parsed.data.categories !== undefined) {
+          const cats = parsed.data.categories;
+          const finalAmount = parsed.data.amountCents ?? Number(existing.amountCents);
+          const sum = cats.reduce((s, c) => s + c.amountCents, 0);
+          if (sum !== finalAmount) throw new Error("Soma das categorias difere do valor total");
+          await replaceSplits(tx, uid, id, cats);
+          await tx
+            .update(transactions)
+            .set({ categoryId: primaryCategoryId(cats), updatedAt: new Date() })
+            .where(and(eq(transactions.id, id), eq(transactions.userId, uid)));
+        } else if (parsed.data.amountCents !== undefined) {
+          // Amount is changing but no categories sent — fix up the single split to keep
+          // the invariant SUM(splits.amount_cents) === transactions.amount_cents.
+          const existingSplits = await tx
+            .select({
+              id: transactionCategorySplits.id,
+              categoryId: transactionCategorySplits.categoryId,
+              amountCents: transactionCategorySplits.amountCents,
+            })
+            .from(transactionCategorySplits)
+            .where(
+              and(
+                eq(transactionCategorySplits.userId, uid),
+                eq(transactionCategorySplits.transactionId, id),
+              ),
+            );
+          if (existingSplits.length >= 2) {
+            throw new Error(
+              "Para alterar o valor de uma transação dividida, ajuste as categorias.",
+            );
+          }
+          if (existingSplits.length === 1) {
+            const split = existingSplits[0]!;
+            await tx
+              .update(transactionCategorySplits)
+              .set({ amountCents: parsed.data.amountCents, updatedAt: new Date() })
+              .where(
+                and(
+                  eq(transactionCategorySplits.id, split.id),
+                  eq(transactionCategorySplits.userId, uid),
+                ),
+              );
+            // Keep category_id dual-write consistent.
+            await tx
+              .update(transactions)
+              .set({ categoryId: split.categoryId, updatedAt: new Date() })
+              .where(and(eq(transactions.id, id), eq(transactions.userId, uid)));
+          }
+        }
       }
     });
   } catch (e) {

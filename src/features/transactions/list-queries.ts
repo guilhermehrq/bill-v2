@@ -15,7 +15,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, creditCards, transactions, transactionCategorySplits } from "@/db/schema";
+import { accounts, creditCards, transactions } from "@/db/schema";
 
 export type StatementMode = "cashflow" | "all_entries";
 
@@ -361,4 +361,3 @@ export async function getTransactionById(
 // Helper for asc ordering — unused import guard (keeps tree-shaking happy while signalling intent).
 void asc;
 void isNotNull;
-void transactionCategorySplits;

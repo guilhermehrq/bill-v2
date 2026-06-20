@@ -73,7 +73,7 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
   const [type, setType] = useState<TransactionTypeValue>(defaults.type ?? "expense");
   const [amountCents, setAmountCents] = useState(0);
   const [description, setDescription] = useState("");
-  type SplitRow = { categoryId: string | null; amountCents: number };
+  type SplitRow = { id: string; categoryId: string | null; amountCents: number };
   const [categoryId, setCategoryId] = useState<string | null>(null); // modo simples
   const [splitMode, setSplitMode] = useState(false);
   const [splits, setSplits] = useState<SplitRow[]>([]);
@@ -152,7 +152,11 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       if (t.categories.length > 1) {
         setSplitMode(true);
         setSplits(
-          t.categories.map((c) => ({ categoryId: c.categoryId, amountCents: c.amountCents })),
+          t.categories.map((c) => ({
+            id: crypto.randomUUID(),
+            categoryId: c.categoryId,
+            amountCents: c.amountCents,
+          })),
         );
         setCategoryId(null);
       } else {
@@ -303,7 +307,9 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       type === "transfer"
         ? []
         : splitMode
-          ? splits.filter((s) => s.amountCents > 0)
+          ? splits
+              .filter((s) => s.amountCents > 0)
+              .map(({ categoryId: cid, amountCents: ac }) => ({ categoryId: cid, amountCents: ac }))
           : [{ categoryId, amountCents }];
 
     if (type !== "transfer") {
@@ -495,8 +501,8 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
                   onClick={() => {
                     if (!splitMode) {
                       setSplits([
-                        { categoryId, amountCents },
-                        { categoryId: null, amountCents: 0 },
+                        { id: crypto.randomUUID(), categoryId, amountCents },
+                        { id: crypto.randomUUID(), categoryId: null, amountCents: 0 },
                       ]);
                       setSplitMode(true);
                     } else {
@@ -832,30 +838,32 @@ const INVOICE_STATUS_LABEL_LOWER: Record<InvoiceNavItem["status"], string> = {
   overdue: "vencida",
 };
 
+type SplitEditorRow = { id: string; categoryId: string | null; amountCents: number };
+
 function SplitEditor({
   splits,
   setSplits,
   totalCents,
   categoryOptions,
 }: {
-  splits: { categoryId: string | null; amountCents: number }[];
-  setSplits: (s: { categoryId: string | null; amountCents: number }[]) => void;
+  splits: SplitEditorRow[];
+  setSplits: (s: SplitEditorRow[]) => void;
   totalCents: number;
   categoryOptions: SearchableSelectItem[];
 }) {
   const assigned = splits.reduce((s, x) => s + x.amountCents, 0);
   const remaining = totalCents - assigned;
-  const update = (i: number, patch: Partial<{ categoryId: string | null; amountCents: number }>) =>
-    setSplits(splits.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
+  const update = (id: string, patch: Partial<SplitEditorRow>) =>
+    setSplits(splits.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   return (
     <div className="space-y-2">
-      {splits.map((s, i) => (
-        <div key={i} className="flex items-center gap-2">
+      {splits.map((s) => (
+        <div key={s.id} className="flex items-center gap-2">
           <div className="flex-1">
             <SearchableSelect
               value={s.categoryId ?? "none"}
               onValueChange={(v) =>
-                update(i, { categoryId: v === "none" || v === null ? null : v })
+                update(s.id, { categoryId: v === "none" || v === null ? null : v })
               }
               items={categoryOptions}
               placeholder="Categoria"
@@ -866,7 +874,7 @@ function SplitEditor({
           <div className="w-32">
             <MoneyInput
               valueCents={s.amountCents}
-              onChange={(v) => update(i, { amountCents: v })}
+              onChange={(v) => update(s.id, { amountCents: v })}
             />
           </div>
           {splits.length > 2 && (
@@ -874,7 +882,7 @@ function SplitEditor({
               type="button"
               className="text-muted-foreground text-xs"
               aria-label="Remover"
-              onClick={() => setSplits(splits.filter((_, idx) => idx !== i))}
+              onClick={() => setSplits(splits.filter((r) => r.id !== s.id))}
             >
               ✕
             </button>
@@ -885,7 +893,9 @@ function SplitEditor({
         <button
           type="button"
           className="text-muted-foreground hover:text-foreground underline"
-          onClick={() => setSplits([...splits, { categoryId: null, amountCents: 0 }])}
+          onClick={() =>
+            setSplits([...splits, { id: crypto.randomUUID(), categoryId: null, amountCents: 0 }])
+          }
         >
           + Adicionar categoria
         </button>
@@ -896,7 +906,7 @@ function SplitEditor({
               type="button"
               className="ml-2 underline"
               onClick={() =>
-                update(splits.length - 1, {
+                update(splits[splits.length - 1]!.id, {
                   amountCents: splits[splits.length - 1]!.amountCents + remaining,
                 })
               }
