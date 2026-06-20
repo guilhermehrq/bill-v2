@@ -12,6 +12,7 @@ export * from "./imports";
 export * from "./investment-transactions";
 export * from "./investments";
 export * from "./recurrences";
+export * from "./reimbursement-allocations";
 export * from "./transaction-category-splits";
 export * from "./transactions";
 export * from "./user-settings";
