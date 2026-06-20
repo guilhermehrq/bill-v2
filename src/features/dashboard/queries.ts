@@ -1,7 +1,14 @@
 import "server-only";
 import { and, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, categories, creditCardInvoices, creditCards, transactions } from "@/db/schema";
+import {
+  accounts,
+  categories,
+  creditCardInvoices,
+  creditCards,
+  transactions,
+  transactionCategorySplits,
+} from "@/db/schema";
 import type { CreditCardReportMode } from "@/features/settings/queries";
 import { notInvoicePayment } from "@/features/transactions/invoice-payment";
 
@@ -178,10 +185,14 @@ export async function loadDashboard(
       categoryId: categories.id,
       name: categories.name,
       color: categories.color,
-      total: sql<number>`SUM(${transactions.amountCents})::bigint`,
+      total: sql<number>`SUM(${transactionCategorySplits.amountCents})::bigint`,
     })
     .from(transactions)
-    .leftJoin(categories, eq(transactions.categoryId, categories.id))
+    .innerJoin(
+      transactionCategorySplits,
+      eq(transactionCategorySplits.transactionId, transactions.id),
+    )
+    .leftJoin(categories, eq(transactionCategorySplits.categoryId, categories.id))
     .leftJoin(creditCardInvoices, eq(transactions.invoiceId, creditCardInvoices.id))
     .where(
       and(
@@ -194,7 +205,7 @@ export async function loadDashboard(
       ),
     )
     .groupBy(categories.id)
-    .orderBy(sql`SUM(${transactions.amountCents}) DESC`)
+    .orderBy(sql`SUM(${transactionCategorySplits.amountCents}) DESC`)
     .limit(8);
 
   const upcomingRows = await db
