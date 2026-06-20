@@ -50,3 +50,61 @@ describe("applyReimbursements", () => {
     expect(sumAllocations([{ amountCents: 100 }, { amountCents: 250 }])).toBe(350);
   });
 });
+
+import { validateAllocations } from "./reimbursements";
+
+const EXP1 = "11111111-1111-1111-1111-111111111111";
+
+describe("validateAllocations", () => {
+  const splits = {
+    [EXP1]: [
+      { categoryId: A, amountCents: 24000 },
+      { categoryId: B, amountCents: 6000 },
+    ],
+  };
+
+  it("accepts allocations within reimbursement and within each category split", () => {
+    const r = validateAllocations({
+      reimbursementAmountCents: 22500,
+      allocations: [
+        { expenseTransactionId: EXP1, categoryId: A, amountCents: 20000 },
+        { expenseTransactionId: EXP1, categoryId: B, amountCents: 2500 },
+      ],
+      expenseSplitsById: splits,
+    });
+    expect(r.ok).toBe(true);
+  });
+
+  it("rejects when total allocations exceed the reimbursement amount", () => {
+    const r = validateAllocations({
+      reimbursementAmountCents: 10000,
+      allocations: [{ expenseTransactionId: EXP1, categoryId: A, amountCents: 20000 }],
+      expenseSplitsById: splits,
+    });
+    expect(r.ok).toBe(false);
+  });
+
+  it("rejects when a (expense,category) allocation exceeds that category's split", () => {
+    const r = validateAllocations({
+      reimbursementAmountCents: 99999,
+      allocations: [{ expenseTransactionId: EXP1, categoryId: B, amountCents: 7000 }],
+      expenseSplitsById: splits,
+    });
+    expect(r.ok).toBe(false);
+  });
+
+  it("rejects an allocation to a category not present on the expense", () => {
+    const r = validateAllocations({
+      reimbursementAmountCents: 99999,
+      allocations: [
+        {
+          expenseTransactionId: EXP1,
+          categoryId: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+          amountCents: 100,
+        },
+      ],
+      expenseSplitsById: splits,
+    });
+    expect(r.ok).toBe(false);
+  });
+});

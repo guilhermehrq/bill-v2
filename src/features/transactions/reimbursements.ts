@@ -28,3 +28,45 @@ export function applyReimbursements(
 export function sumAllocations(allocations: { amountCents: number }[]): number {
   return allocations.reduce((s, a) => s + a.amountCents, 0);
 }
+
+export type AllocationDraft = {
+  expenseTransactionId: string;
+  categoryId: string | null;
+  amountCents: number;
+};
+
+// Enforces spec invariants 1 and 2 over a set of allocations belonging to ONE
+// reimbursement. expenseSplitsById maps each referenced expense id to its
+// category splits. Returns a human-readable error (pt-BR) on the first failure.
+export function validateAllocations(input: {
+  reimbursementAmountCents: number;
+  allocations: AllocationDraft[];
+  expenseSplitsById: Record<string, CategoryAmount[]>;
+}): { ok: true } | { ok: false; error: string } {
+  const total = input.allocations.reduce((s, a) => s + a.amountCents, 0);
+  if (total > input.reimbursementAmountCents) {
+    return { ok: false, error: "A soma dos reembolsos não pode ultrapassar o valor que entrou." };
+  }
+  const key = (id: string | null) => id ?? "__null__";
+  // Sum allocations per (expense, category) and compare to that category's split.
+  const perCell = new Map<string, number>();
+  for (const a of input.allocations) {
+    const k = `${a.expenseTransactionId}:${key(a.categoryId)}`;
+    perCell.set(k, (perCell.get(k) ?? 0) + a.amountCents);
+  }
+  for (const [k, amount] of perCell) {
+    const [expenseId, catKey] = k.split(":");
+    const splits = input.expenseSplitsById[expenseId!] ?? [];
+    const split = splits.find((s) => key(s.categoryId) === catKey);
+    if (!split) {
+      return { ok: false, error: "Categoria escolhida não existe nessa despesa." };
+    }
+    if (amount > split.amountCents) {
+      return {
+        ok: false,
+        error: "O abatimento não pode ser maior do que o gasto nessa categoria da despesa.",
+      };
+    }
+  }
+  return { ok: true };
+}
