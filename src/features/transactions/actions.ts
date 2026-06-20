@@ -3,7 +3,12 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { creditCardInvoices, creditCards, transactions } from "@/db/schema";
+import {
+  creditCardInvoices,
+  creditCards,
+  transactions,
+  transactionCategorySplits,
+} from "@/db/schema";
 import { createClient } from "@/lib/supabase/server";
 import { computeInvoiceDates } from "@/features/cards/invoice-dates";
 import {
@@ -13,6 +18,8 @@ import {
   type CreateTransactionInput,
   type UpdateTransactionInput,
 } from "./schemas";
+import { buildInstallmentSplits, type SplitInput } from "./split-amounts";
+import { insertSplits, replaceSplits, primaryCategoryId } from "./category-splits";
 
 type ActionResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -109,7 +116,7 @@ export async function createTransactionAction(
     type,
     accountId,
     creditCardId,
-    categoryId,
+    categories,
     invoiceId,
     amountCents,
     description,
@@ -125,7 +132,7 @@ export async function createTransactionAction(
     const firstId = await createInstallments(uid, {
       creditCardId,
       invoiceId: invoiceId ?? null,
-      categoryId: categoryId ?? null,
+      categories,
       description,
       amountCents,
       date,
@@ -138,33 +145,36 @@ export async function createTransactionAction(
     return { ok: true, data: { id: firstId } };
   }
 
-  const [row] = await db
-    .insert(transactions)
-    .values({
-      userId: uid,
-      type,
-      description,
-      amountCents,
-      date,
-      // purchase_date is filled by trigger; the explicit value is a no-op safety net.
-      purchaseDate: date,
-      accountId: accountId ?? null,
-      creditCardId: creditCardId ?? null,
-      categoryId: categoryId ?? null,
-      // When invoiceId is set, fn_assign_invoice trigger respects it (early return).
-      invoiceId: invoiceId ?? null,
-      // Card transactions default to isPaid=true; they'll be reconciled when the invoice is paid.
-      isPaid: creditCardId ? true : isPaid,
-      paidAt: (creditCardId ? true : isPaid) ? date : null,
-      notes: notes || null,
-      tags: tags ?? [],
-    })
-    .returning({ id: transactions.id });
-
-  if (!row) return { ok: false, error: "Falha ao criar transação" };
+  const newId = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(transactions)
+      .values({
+        userId: uid,
+        type,
+        description,
+        amountCents,
+        date,
+        // purchase_date is filled by trigger; the explicit value is a no-op safety net.
+        purchaseDate: date,
+        accountId: accountId ?? null,
+        creditCardId: creditCardId ?? null,
+        categoryId: primaryCategoryId(categories), // dual-write (Fase 1)
+        // When invoiceId is set, fn_assign_invoice trigger respects it (early return).
+        invoiceId: invoiceId ?? null,
+        // Card transactions default to isPaid=true; they'll be reconciled when the invoice is paid.
+        isPaid: creditCardId ? true : isPaid,
+        paidAt: (creditCardId ? true : isPaid) ? date : null,
+        notes: notes || null,
+        tags: tags ?? [],
+      })
+      .returning({ id: transactions.id });
+    if (!row) throw new Error("Falha ao criar transação");
+    await insertSplits(tx, uid, row.id, categories);
+    return row.id;
+  });
 
   revalidate();
-  return { ok: true, data: { id: row.id } };
+  return { ok: true, data: { id: newId } };
 }
 
 export async function updateTransactionAction(
@@ -182,7 +192,11 @@ export async function updateTransactionAction(
   // Check if this is a transfer — transfers mirror updates to both rows
   // so the pair stays in sync (except for accountId, which is unique per row).
   const [existing] = await db
-    .select({ type: transactions.type, pairId: transactions.transferPairId })
+    .select({
+      type: transactions.type,
+      pairId: transactions.transferPairId,
+      amountCents: transactions.amountCents,
+    })
     .from(transactions)
     .where(and(eq(transactions.id, id), eq(transactions.userId, uid)))
     .limit(1);
@@ -193,7 +207,6 @@ export async function updateTransactionAction(
   if (parsed.data.description !== undefined) updates.description = parsed.data.description;
   if (parsed.data.amountCents !== undefined) updates.amountCents = parsed.data.amountCents;
   if (parsed.data.date !== undefined) updates.date = parsed.data.date;
-  if (parsed.data.categoryId !== undefined) updates.categoryId = parsed.data.categoryId ?? null;
   if (parsed.data.isPaid !== undefined) {
     updates.isPaid = parsed.data.isPaid;
     updates.paidAt = parsed.data.isPaid ? (parsed.data.date ?? undefined) : null;
@@ -210,21 +223,39 @@ export async function updateTransactionAction(
 
   const targetIds = existing.type === "transfer" && existing.pairId ? [id, existing.pairId] : [id];
 
-  if (existing.type === "transfer" && existing.pairId) {
-    // For the edited row apply account change, for the mirror keep its account but sync the rest.
-    await db
-      .update(transactions)
-      .set(perRowUpdates)
-      .where(and(eq(transactions.id, id), eq(transactions.userId, uid)));
-    await db
-      .update(transactions)
-      .set(updates)
-      .where(and(eq(transactions.id, existing.pairId), eq(transactions.userId, uid)));
-  } else {
-    await db
-      .update(transactions)
-      .set(perRowUpdates)
-      .where(and(inArray(transactions.id, targetIds), eq(transactions.userId, uid)));
+  try {
+    await db.transaction(async (tx) => {
+      if (existing.type === "transfer" && existing.pairId) {
+        // For the edited row apply account change, for the mirror keep its account but sync the rest.
+        await tx
+          .update(transactions)
+          .set(perRowUpdates)
+          .where(and(eq(transactions.id, id), eq(transactions.userId, uid)));
+        await tx
+          .update(transactions)
+          .set(updates)
+          .where(and(eq(transactions.id, existing.pairId), eq(transactions.userId, uid)));
+      } else {
+        await tx
+          .update(transactions)
+          .set(perRowUpdates)
+          .where(and(inArray(transactions.id, targetIds), eq(transactions.userId, uid)));
+      }
+
+      if (existing.type !== "transfer" && parsed.data.categories !== undefined) {
+        const cats = parsed.data.categories;
+        const finalAmount = parsed.data.amountCents ?? Number(existing.amountCents);
+        const sum = cats.reduce((s, c) => s + c.amountCents, 0);
+        if (sum !== finalAmount) throw new Error("Soma das categorias difere do valor total");
+        await replaceSplits(tx, uid, id, cats);
+        await tx
+          .update(transactions)
+          .set({ categoryId: primaryCategoryId(cats), updatedAt: new Date() })
+          .where(and(eq(transactions.id, id), eq(transactions.userId, uid)));
+      }
+    });
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Falha ao atualizar transação" };
   }
 
   revalidate();
@@ -249,7 +280,6 @@ export async function loadTransactionForEditAction(
       accountId: transactions.accountId,
       creditCardId: transactions.creditCardId,
       invoiceId: transactions.invoiceId,
-      categoryId: transactions.categoryId,
       transferPairId: transactions.transferPairId,
       transferDirection: transactions.transferDirection,
     })
@@ -269,6 +299,23 @@ export async function loadTransactionForEditAction(
     mirrorAccountId = mirror?.accountId ?? null;
   }
 
+  const splitRows = await db
+    .select({
+      categoryId: transactionCategorySplits.categoryId,
+      amountCents: transactionCategorySplits.amountCents,
+    })
+    .from(transactionCategorySplits)
+    .where(
+      and(
+        eq(transactionCategorySplits.userId, uid),
+        eq(transactionCategorySplits.transactionId, id),
+      ),
+    );
+  const categories = splitRows.map((s) => ({
+    categoryId: s.categoryId,
+    amountCents: Number(s.amountCents),
+  }));
+
   return {
     ok: true,
     data: {
@@ -282,7 +329,7 @@ export async function loadTransactionForEditAction(
       accountId: row.accountId,
       creditCardId: row.creditCardId,
       invoiceId: row.invoiceId,
-      categoryId: row.categoryId,
+      categories,
       transferDirection: row.transferDirection,
       transferPairAccountId: mirrorAccountId,
     },
@@ -300,7 +347,7 @@ export type TransactionForEdit = {
   accountId: string | null;
   creditCardId: string | null;
   invoiceId: string | null;
-  categoryId: string | null;
+  categories: { categoryId: string | null; amountCents: number }[];
   transferDirection: "in" | "out" | null;
   transferPairAccountId: string | null;
 };
@@ -367,27 +414,47 @@ export async function duplicateTransactionAction(
 
   const today = new Date().toISOString().slice(0, 10);
 
-  const [copy] = await db
-    .insert(transactions)
-    .values({
-      userId: uid,
-      type: original.type,
-      description: `${original.description} (cópia)`,
-      amountCents: original.amountCents,
-      date: today,
-      purchaseDate: today,
-      accountId: original.accountId,
-      categoryId: original.categoryId,
-      isPaid: false,
-      tags: original.tags ?? [],
-      notes: original.notes,
-    })
-    .returning({ id: transactions.id });
-
-  if (!copy) return { ok: false, error: "Falha ao duplicar transação" };
+  const newId = await db.transaction(async (tx) => {
+    const [copy] = await tx
+      .insert(transactions)
+      .values({
+        userId: uid,
+        type: original.type,
+        description: `${original.description} (cópia)`,
+        amountCents: original.amountCents,
+        date: today,
+        purchaseDate: today,
+        accountId: original.accountId,
+        categoryId: original.categoryId,
+        isPaid: false,
+        tags: original.tags ?? [],
+        notes: original.notes,
+      })
+      .returning({ id: transactions.id });
+    if (!copy) throw new Error("Falha ao duplicar transação");
+    const orig = await tx
+      .select({
+        categoryId: transactionCategorySplits.categoryId,
+        amountCents: transactionCategorySplits.amountCents,
+      })
+      .from(transactionCategorySplits)
+      .where(
+        and(
+          eq(transactionCategorySplits.userId, uid),
+          eq(transactionCategorySplits.transactionId, original.id),
+        ),
+      );
+    await insertSplits(
+      tx,
+      uid,
+      copy.id,
+      orig.map((s) => ({ categoryId: s.categoryId, amountCents: Number(s.amountCents) })),
+    );
+    return copy.id;
+  });
 
   revalidate();
-  return { ok: true, data: { id: copy.id } };
+  return { ok: true, data: { id: newId } };
 }
 
 async function createInstallments(
@@ -395,7 +462,7 @@ async function createInstallments(
   params: {
     creditCardId: string;
     invoiceId: string | null;
-    categoryId: string | null;
+    categories: SplitInput[];
     description: string;
     amountCents: number;
     date: string;
@@ -404,12 +471,9 @@ async function createInstallments(
     installmentTotal: number;
   },
 ): Promise<string | null> {
-  const { installmentTotal, amountCents } = params;
-  const base = Math.floor(amountCents / installmentTotal);
-  const remainder = amountCents - base * installmentTotal;
-  const amounts = Array.from({ length: installmentTotal }, (_, i) =>
-    i < remainder ? base + 1 : base,
-  );
+  const { installmentTotal, categories } = params;
+  const perInstallment = buildInstallmentSplits(categories, installmentTotal);
+  const amounts = perInstallment.map((p) => p.amountCents);
 
   const [year, month, day] = params.date.split("-").map(Number) as [number, number, number];
   const installmentDates: string[] = [];
@@ -475,7 +539,7 @@ async function createInstallments(
         purchaseDate: firstDate,
         creditCardId: params.creditCardId,
         invoiceId: explicitInvoiceIds[0],
-        categoryId: params.categoryId,
+        categoryId: primaryCategoryId(perInstallment[0]!.splits),
         isPaid: true,
         installmentNumber: 1,
         installmentTotal,
@@ -485,25 +549,30 @@ async function createInstallments(
       .returning({ id: transactions.id });
 
     if (!first) return null;
+    await insertSplits(tx, userId, first.id, perInstallment[0]!.splits);
 
     for (let i = 1; i < installmentTotal; i++) {
-      await tx.insert(transactions).values({
-        userId,
-        type: "expense",
-        description: `${params.description} (${i + 1}/${installmentTotal})`,
-        amountCents: amounts[i]!,
-        date: installmentDates[i]!,
-        // purchase_date is copied from the first row by trigger fn_set_purchase_date.
-        purchaseDate: firstDate,
-        creditCardId: params.creditCardId,
-        invoiceId: explicitInvoiceIds[i],
-        categoryId: params.categoryId,
-        isPaid: true,
-        installmentOfId: first.id,
-        installmentNumber: i + 1,
-        installmentTotal,
-        tags: params.tags,
-      });
+      const [parcel] = await tx
+        .insert(transactions)
+        .values({
+          userId,
+          type: "expense",
+          description: `${params.description} (${i + 1}/${installmentTotal})`,
+          amountCents: amounts[i]!,
+          date: installmentDates[i]!,
+          // purchase_date is copied from the first row by trigger fn_set_purchase_date.
+          purchaseDate: firstDate,
+          creditCardId: params.creditCardId,
+          invoiceId: explicitInvoiceIds[i],
+          categoryId: primaryCategoryId(perInstallment[i]!.splits),
+          isPaid: true,
+          installmentOfId: first.id,
+          installmentNumber: i + 1,
+          installmentTotal,
+          tags: params.tags,
+        })
+        .returning({ id: transactions.id });
+      if (parcel) await insertSplits(tx, userId, parcel.id, perInstallment[i]!.splits);
     }
 
     return first.id;
