@@ -203,6 +203,12 @@ function describeMeta(t: TransactionListItem, source: string | null): string {
     return "Transferência";
   }
 
+  if (t.categories.length > 1) {
+    return source
+      ? `${t.categories.length} categorias · ${source}`
+      : `${t.categories.length} categorias`;
+  }
+
   const cat = t.category
     ? t.category.parentName
       ? `${t.category.parentName} › ${t.category.name}`

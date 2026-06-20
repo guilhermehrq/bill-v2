@@ -30,6 +30,7 @@ import { listInvoicesAction, listOpenInvoicesAction } from "@/features/cards/inv
 import type { InvoiceNavItem } from "@/features/cards/invoice-queries";
 import { createRecurrenceAction } from "@/features/recurrences/actions";
 import { ChevronDown, Repeat } from "lucide-react";
+import { format } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import {
   createTransactionAction,
@@ -72,7 +73,10 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
   const [type, setType] = useState<TransactionTypeValue>(defaults.type ?? "expense");
   const [amountCents, setAmountCents] = useState(0);
   const [description, setDescription] = useState("");
-  const [categoryId, setCategoryId] = useState<string | null>(null);
+  type SplitRow = { categoryId: string | null; amountCents: number };
+  const [categoryId, setCategoryId] = useState<string | null>(null); // modo simples
+  const [splitMode, setSplitMode] = useState(false);
+  const [splits, setSplits] = useState<SplitRow[]>([]);
   const [paymentTarget, setPaymentTarget] = useState<PaymentTarget>(
     defaults.accountId
       ? { kind: "account", id: defaults.accountId }
@@ -107,6 +111,8 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       setAmountCents(0);
       setDescription("");
       setCategoryId(null);
+      setSplitMode(false);
+      setSplits([]);
       setPaymentTarget(
         defaults.accountId
           ? { kind: "account", id: defaults.accountId }
@@ -143,7 +149,17 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       setType(t.type);
       setAmountCents(t.amountCents);
       setDescription(t.description);
-      setCategoryId(t.categoryId);
+      if (t.categories.length > 1) {
+        setSplitMode(true);
+        setSplits(
+          t.categories.map((c) => ({ categoryId: c.categoryId, amountCents: c.amountCents })),
+        );
+        setCategoryId(null);
+      } else {
+        setSplitMode(false);
+        setCategoryId(t.categories[0]?.categoryId ?? null);
+        setSplits([]);
+      }
       setPaymentTarget(
         t.accountId
           ? { kind: "account", id: t.accountId }
@@ -238,6 +254,8 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
     setAmountCents(0);
     setDescription("");
     setCategoryId(null);
+    setSplitMode(false);
+    setSplits([]);
     setDestAccountId(null);
     setDate(new Date().toISOString().slice(0, 10));
     setIsPaid(true);
@@ -281,6 +299,25 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       return;
     }
 
+    const categories =
+      type === "transfer"
+        ? []
+        : splitMode
+          ? splits.filter((s) => s.amountCents > 0)
+          : [{ categoryId, amountCents }];
+
+    if (type !== "transfer") {
+      const sum = categories.reduce((s, c) => s + c.amountCents, 0);
+      if (sum !== amountCents) {
+        setError("A soma das categorias precisa ser igual ao valor total");
+        return;
+      }
+      if (categories.length > 1 && categories.some((c) => c.categoryId === null)) {
+        setError("Escolha uma categoria em cada linha da divisão");
+        return;
+      }
+    }
+
     const keepOpen = opts?.keepOpen ?? false;
 
     startTransition(async () => {
@@ -290,7 +327,7 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
           description: finalDescription,
           amountCents,
           date,
-          categoryId,
+          categories,
           accountId: paymentTarget?.kind === "account" ? paymentTarget.id : null,
           creditCardId: isCardEdit ? paymentTarget.id : null,
           invoiceId: isCardEdit ? invoiceId : null,
@@ -334,7 +371,7 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
         type,
         accountId: paymentTarget!.kind === "account" ? paymentTarget!.id : null,
         creditCardId: paymentTarget!.kind === "card" ? paymentTarget!.id : null,
-        categoryId,
+        categories,
         invoiceId: paymentTarget!.kind === "card" ? invoiceId : null,
         description: finalDescription,
         amountCents,
@@ -355,7 +392,7 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
           description: finalDescription,
           amountCents,
           type,
-          categoryId,
+          categoryId: splitMode ? null : categoryId,
           accountId: paymentTarget!.kind === "account" ? paymentTarget!.id : null,
           creditCardId: paymentTarget!.kind === "card" ? paymentTarget!.id : null,
           frequency: repeatFrequency,
@@ -450,16 +487,46 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
 
           {type !== "transfer" && (
             <div className="space-y-2">
-              <Label htmlFor="category">Categoria</Label>
-              <SearchableSelect
-                id="category"
-                value={categoryId ?? "none"}
-                onValueChange={(v) => setCategoryId(v === "none" || v === null ? null : v)}
-                items={categoryOptions}
-                placeholder="Sem categoria"
-                searchPlaceholder="Buscar categoria…"
-                emptyMessage="Nenhuma categoria encontrada"
-              />
+              <div className="flex items-center justify-between">
+                <Label htmlFor="category">Categoria</Label>
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:text-foreground text-xs underline"
+                  onClick={() => {
+                    if (!splitMode) {
+                      setSplits([
+                        { categoryId, amountCents },
+                        { categoryId: null, amountCents: 0 },
+                      ]);
+                      setSplitMode(true);
+                    } else {
+                      setSplitMode(false);
+                      setCategoryId(splits[0]?.categoryId ?? null);
+                    }
+                  }}
+                >
+                  {splitMode ? "Categoria única" : "Dividir em categorias"}
+                </button>
+              </div>
+
+              {!splitMode ? (
+                <SearchableSelect
+                  id="category"
+                  value={categoryId ?? "none"}
+                  onValueChange={(v) => setCategoryId(v === "none" || v === null ? null : v)}
+                  items={categoryOptions}
+                  placeholder="Sem categoria"
+                  searchPlaceholder="Buscar categoria…"
+                  emptyMessage="Nenhuma categoria encontrada"
+                />
+              ) : (
+                <SplitEditor
+                  splits={splits}
+                  setSplits={setSplits}
+                  totalCents={amountCents}
+                  categoryOptions={categoryOptions}
+                />
+              )}
             </div>
           )}
 
@@ -764,6 +831,84 @@ const INVOICE_STATUS_LABEL_LOWER: Record<InvoiceNavItem["status"], string> = {
   future: "futura",
   overdue: "vencida",
 };
+
+function SplitEditor({
+  splits,
+  setSplits,
+  totalCents,
+  categoryOptions,
+}: {
+  splits: { categoryId: string | null; amountCents: number }[];
+  setSplits: (s: { categoryId: string | null; amountCents: number }[]) => void;
+  totalCents: number;
+  categoryOptions: SearchableSelectItem[];
+}) {
+  const assigned = splits.reduce((s, x) => s + x.amountCents, 0);
+  const remaining = totalCents - assigned;
+  const update = (i: number, patch: Partial<{ categoryId: string | null; amountCents: number }>) =>
+    setSplits(splits.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
+  return (
+    <div className="space-y-2">
+      {splits.map((s, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <div className="flex-1">
+            <SearchableSelect
+              value={s.categoryId ?? "none"}
+              onValueChange={(v) =>
+                update(i, { categoryId: v === "none" || v === null ? null : v })
+              }
+              items={categoryOptions}
+              placeholder="Categoria"
+              searchPlaceholder="Buscar categoria…"
+              emptyMessage="Nenhuma categoria encontrada"
+            />
+          </div>
+          <div className="w-32">
+            <MoneyInput
+              valueCents={s.amountCents}
+              onChange={(v) => update(i, { amountCents: v })}
+            />
+          </div>
+          {splits.length > 2 && (
+            <button
+              type="button"
+              className="text-muted-foreground text-xs"
+              aria-label="Remover"
+              onClick={() => setSplits(splits.filter((_, idx) => idx !== i))}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      ))}
+      <div className="flex items-center justify-between text-xs">
+        <button
+          type="button"
+          className="text-muted-foreground hover:text-foreground underline"
+          onClick={() => setSplits([...splits, { categoryId: null, amountCents: 0 }])}
+        >
+          + Adicionar categoria
+        </button>
+        <span className={cn(remaining === 0 ? "text-income" : "text-expense")}>
+          {remaining === 0 ? "Fechado" : `Restante: ${format(remaining)}`}
+          {remaining !== 0 && splits.length > 0 && (
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={() =>
+                update(splits.length - 1, {
+                  amountCents: splits[splits.length - 1]!.amountCents + remaining,
+                })
+              }
+            >
+              jogar na última
+            </button>
+          )}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 function InstallmentPreview({
   installments,
