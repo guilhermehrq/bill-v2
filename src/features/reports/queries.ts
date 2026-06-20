@@ -11,6 +11,7 @@ import {
   NOT_INVOICE_PAYMENT_SQL,
   notInvoicePayment,
 } from "@/features/transactions/invoice-payment";
+import { periodReimbursementDeductions } from "@/features/transactions/reimbursement-queries";
 
 export type CategoryRow = {
   categoryId: string | null;
@@ -127,27 +128,9 @@ export async function loadReportData(
   let summaryIncome = incomeCents;
   let summaryExpense = expenseCents;
   if (reimbursementViewMode === "net") {
-    const expenseBucket =
-      mode === "installment_date"
-        ? sql`et.date`
-        : mode === "purchase_date"
-          ? sql`COALESCE(et.purchase_date, et.date)`
-          : sql`CASE WHEN et.credit_card_id IS NOT NULL AND ei.reference_month IS NOT NULL
-                THEN ei.reference_month ELSE et.date END`;
-    const [dedRow] = (await db.execute(sql`
-      SELECT
-        COALESCE(SUM(CASE WHEN et.is_paid AND et.type = 'expense'
-          AND ${expenseBucket} BETWEEN ${from}::date AND ${to}::date THEN ra.amount_cents ELSE 0 END), 0)::bigint AS exp,
-        COALESCE(SUM(CASE WHEN rt.is_paid AND rt.type = 'income'
-          AND rt.date BETWEEN ${from}::date AND ${to}::date THEN ra.amount_cents ELSE 0 END), 0)::bigint AS inc
-      FROM reimbursement_allocations ra
-      JOIN transactions et ON et.id = ra.expense_transaction_id
-      JOIN transactions rt ON rt.id = ra.reimbursement_transaction_id
-      LEFT JOIN credit_card_invoices ei ON ei.id = et.invoice_id
-      WHERE ra.user_id = ${userId}
-    `)) as unknown as [{ exp: number | string; inc: number | string }];
-    summaryExpense = Math.max(0, expenseCents - Number(dedRow?.exp ?? 0));
-    summaryIncome = Math.max(0, incomeCents - Number(dedRow?.inc ?? 0));
+    const { expCents, incCents } = await periodReimbursementDeductions(userId, from, to, mode);
+    summaryExpense = Math.max(0, expenseCents - expCents);
+    summaryIncome = Math.max(0, incomeCents - incCents);
   }
 
   const expenseRaw = await loadCategoryRowsByType(

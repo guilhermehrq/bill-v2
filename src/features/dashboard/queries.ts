@@ -9,8 +9,13 @@ import {
   transactions,
   transactionCategorySplits,
 } from "@/db/schema";
-import type { CreditCardReportMode } from "@/features/settings/queries";
+import {
+  getUserSettings,
+  type CreditCardReportMode,
+  type ReimbursementViewMode,
+} from "@/features/settings/queries";
 import { notInvoicePayment } from "@/features/transactions/invoice-payment";
+import { periodReimbursementDeductions } from "@/features/transactions/reimbursement-queries";
 
 export type MonthlyFlow = {
   month: string; // YYYY-MM-01
@@ -139,9 +144,11 @@ export async function loadDashboard(
   const openInvoicesTotalCents = Number(openInvoicesRow?.total ?? 0);
   const openInvoicesCount = Number(openInvoicesRow?.count ?? 0);
 
+  const { reimbursementViewMode } = await getUserSettings(userId);
+
   const [currentMonth, previousMonth] = await Promise.all([
-    loadMonthTotals(userId, currentMonthStart, currentMonthEnd, mode),
-    loadMonthTotals(userId, previousMonthStart, previousMonthEnd, mode),
+    loadMonthTotals(userId, currentMonthStart, currentMonthEnd, mode, reimbursementViewMode),
+    loadMonthTotals(userId, previousMonthStart, previousMonthEnd, mode, reimbursementViewMode),
   ]);
 
   const bucketExpr = bucketDateExpr(mode);
@@ -180,12 +187,19 @@ export async function loadDashboard(
   }
 
   const categoryBucket = bucketDateExpr(mode);
+  const catDeduction =
+    reimbursementViewMode === "net"
+      ? sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
+            WHERE ra.expense_transaction_id = ${transactionCategorySplits.transactionId}
+              AND ra.category_id IS NOT DISTINCT FROM ${transactionCategorySplits.categoryId}
+              AND ra.user_id = ${userId}), 0)`
+      : sql``;
   const categoryRows = await db
     .select({
       categoryId: categories.id,
       name: categories.name,
       color: categories.color,
-      total: sql<number>`SUM(${transactionCategorySplits.amountCents})::bigint`,
+      total: sql<number>`SUM(GREATEST(${transactionCategorySplits.amountCents} ${catDeduction}, 0))::bigint`,
     })
     .from(transactions)
     .innerJoin(
@@ -205,7 +219,7 @@ export async function loadDashboard(
       ),
     )
     .groupBy(categories.id)
-    .orderBy(sql`SUM(${transactionCategorySplits.amountCents}) DESC`)
+    .orderBy(sql`SUM(GREATEST(${transactionCategorySplits.amountCents} ${catDeduction}, 0)) DESC`)
     .limit(8);
 
   const upcomingRows = await db
@@ -263,6 +277,7 @@ async function loadMonthTotals(
   from: string,
   to: string,
   mode: CreditCardReportMode,
+  reimbursementMode: ReimbursementViewMode,
 ): Promise<{ incomeCents: number; expenseCents: number; netCents: number }> {
   const bucket = bucketDateExpr(mode);
 
@@ -285,6 +300,13 @@ async function loadMonthTotals(
 
   const incomeCents = Number(row?.income ?? 0);
   const expenseCents = Number(row?.expense ?? 0);
+
+  if (reimbursementMode === "net") {
+    const { expCents, incCents } = await periodReimbursementDeductions(userId, from, to, mode);
+    const ni = Math.max(0, incomeCents - incCents);
+    const ne = Math.max(0, expenseCents - expCents);
+    return { incomeCents: ni, expenseCents: ne, netCents: ni - ne };
+  }
   return { incomeCents, expenseCents, netCents: incomeCents - expenseCents };
 }
 
