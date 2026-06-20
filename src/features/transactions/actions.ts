@@ -1,11 +1,12 @@
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import {
   creditCardInvoices,
   creditCards,
+  reimbursementAllocations,
   transactions,
   transactionCategorySplits,
 } from "@/db/schema";
@@ -228,6 +229,85 @@ export async function updateTransactionAction(
 
   try {
     await db.transaction(async (tx) => {
+      // Guard reimbursement invariants on edit: an existing allocation must never
+      // exceed the (possibly reduced) reimbursement amount or category split.
+      const existingAllocs = await tx
+        .select({
+          reimbursementTransactionId: reimbursementAllocations.reimbursementTransactionId,
+          expenseTransactionId: reimbursementAllocations.expenseTransactionId,
+          categoryId: reimbursementAllocations.categoryId,
+          amountCents: reimbursementAllocations.amountCents,
+        })
+        .from(reimbursementAllocations)
+        .where(
+          and(
+            eq(reimbursementAllocations.userId, uid),
+            or(
+              eq(reimbursementAllocations.reimbursementTransactionId, id),
+              eq(reimbursementAllocations.expenseTransactionId, id),
+            ),
+          ),
+        );
+
+      if (existingAllocs.length > 0) {
+        const newAmount = parsed.data.amountCents ?? Number(existing.amountCents);
+
+        // As a reimbursement: the new amount must still cover its allocations.
+        const asReimbTotal = existingAllocs
+          .filter((a) => a.reimbursementTransactionId === id)
+          .reduce((s, a) => s + a.amountCents, 0);
+        if (asReimbTotal > 0 && newAmount < asReimbTotal) {
+          throw new Error(
+            "Esse valor é menor do que o já reembolsado em despesas vinculadas. Ajuste os vínculos primeiro.",
+          );
+        }
+
+        // As an expense: each category's new split must still cover allocations to it.
+        const asExpenseAllocs = existingAllocs.filter((a) => a.expenseTransactionId === id);
+        if (asExpenseAllocs.length > 0) {
+          const key = (c: string | null) => c ?? "__null__";
+          // Determine the new per-category split amounts this update will produce.
+          let newSplits: { categoryId: string | null; amountCents: number }[];
+          if (parsed.data.categories !== undefined) {
+            newSplits = parsed.data.categories;
+          } else {
+            const ex = await tx
+              .select({
+                categoryId: transactionCategorySplits.categoryId,
+                amountCents: transactionCategorySplits.amountCents,
+              })
+              .from(transactionCategorySplits)
+              .where(
+                and(
+                  eq(transactionCategorySplits.userId, uid),
+                  eq(transactionCategorySplits.transactionId, id),
+                ),
+              );
+            if (parsed.data.amountCents !== undefined && ex.length === 1) {
+              newSplits = [{ categoryId: ex[0]!.categoryId, amountCents: parsed.data.amountCents }];
+            } else {
+              newSplits = ex.map((s) => ({ categoryId: s.categoryId, amountCents: s.amountCents }));
+            }
+          }
+          const newByCat = new Map<string, number>();
+          for (const s of newSplits) newByCat.set(key(s.categoryId), s.amountCents);
+          const allocByCat = new Map<string, number>();
+          for (const a of asExpenseAllocs) {
+            allocByCat.set(
+              key(a.categoryId),
+              (allocByCat.get(key(a.categoryId)) ?? 0) + a.amountCents,
+            );
+          }
+          for (const [cat, allocated] of allocByCat) {
+            if ((newByCat.get(cat) ?? 0) < allocated) {
+              throw new Error(
+                "A alteração deixaria uma categoria com gasto menor do que o já reembolsado. Ajuste os reembolsos primeiro.",
+              );
+            }
+          }
+        }
+      }
+
       if (existing.type === "transfer" && existing.pairId) {
         // For the edited row apply account change, for the mirror keep its account but sync the rest.
         await tx
