@@ -166,9 +166,10 @@ async function loadBudgetAlerts(
       p.name AS parent_name,
       b.amount_cents::bigint AS amount_cents,
       COALESCE((
-        SELECT SUM(t.amount_cents)
+        SELECT SUM(s.amount_cents)
         FROM transactions t
-        LEFT JOIN categories tc ON tc.id = t.category_id
+        JOIN transaction_category_splits s ON s.transaction_id = t.id
+        LEFT JOIN categories tc ON tc.id = s.category_id
         LEFT JOIN credit_card_invoices ci ON ci.id = t.invoice_id
         WHERE t.user_id = ${userId}
           AND t.type = 'expense'
