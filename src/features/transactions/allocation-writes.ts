@@ -67,6 +67,42 @@ export async function replaceAllocationsForReimbursement(
   if (rows.length > 0) await tx.insert(reimbursementAllocations).values(rows);
 }
 
+export type ExpenseLinkInput = {
+  reimbursementTransactionId: string;
+  categoryId: string | null;
+  amountCents: number;
+};
+
+// Replaces all allocations belonging to ONE expense (used when editing
+// reimbursements from the expense side). Symmetric to
+// replaceAllocationsForReimbursement, but scoped by expense_transaction_id so it
+// never touches a reimbursement's links to other expenses.
+export async function replaceAllocationsForExpense(
+  tx: Tx,
+  userId: string,
+  expenseId: string,
+  links: ExpenseLinkInput[],
+): Promise<void> {
+  await tx
+    .delete(reimbursementAllocations)
+    .where(
+      and(
+        eq(reimbursementAllocations.userId, userId),
+        eq(reimbursementAllocations.expenseTransactionId, expenseId),
+      ),
+    );
+  const rows = links
+    .filter((l) => l.amountCents > 0)
+    .map((l) => ({
+      userId,
+      reimbursementTransactionId: l.reimbursementTransactionId,
+      expenseTransactionId: expenseId,
+      categoryId: l.categoryId,
+      amountCents: l.amountCents,
+    }));
+  if (rows.length > 0) await tx.insert(reimbursementAllocations).values(rows);
+}
+
 export async function loadAllocationsForTransactions(
   tx: Tx,
   userId: string,

@@ -97,3 +97,16 @@ export const reimbursementAllocationsInputSchema = z.object({
   allocations: z.array(allocationItem).default([]),
 });
 export type ReimbursementAllocationsInput = z.infer<typeof reimbursementAllocationsInputSchema>;
+
+export const expenseLinkItem = z.object({
+  reimbursementTransactionId: z.string().uuid(),
+  categoryId: z.string().uuid().nullable(),
+  amountCents: z.number().int().positive(),
+});
+
+// Editing reimbursement links from the expense side: one expense, many reimbursements.
+export const expenseReimbursementsInputSchema = z.object({
+  expenseTransactionId: z.string().uuid(),
+  links: z.array(expenseLinkItem).default([]),
+});
+export type ExpenseReimbursementsInput = z.infer<typeof expenseReimbursementsInputSchema>;
