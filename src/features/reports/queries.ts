@@ -250,9 +250,11 @@ async function loadCategoryRowsByType(
       ? type === "expense"
         ? sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
               WHERE ra.expense_transaction_id = s.transaction_id
-                AND ra.category_id IS NOT DISTINCT FROM s.category_id), 0)`
+                AND ra.category_id IS NOT DISTINCT FROM s.category_id
+                AND ra.user_id = ${userId}), 0)`
         : sql`- COALESCE((SELECT SUM(ra.amount_cents) FROM reimbursement_allocations ra
-              WHERE ra.reimbursement_transaction_id = s.transaction_id), 0)`
+              WHERE ra.reimbursement_transaction_id = s.transaction_id
+                AND ra.user_id = ${userId}), 0)`
       : sql``;
   const rows = await db.execute(sql`
     SELECT

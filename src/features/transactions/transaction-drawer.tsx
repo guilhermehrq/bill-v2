@@ -936,6 +936,7 @@ function SplitEditor({
 type ReimbRow = {
   id: string;
   otherTransactionId: string | null;
+  otherLabel: string | null;
   categoryId: string | null;
   categoryName: string | null;
   amountCents: number;
@@ -979,6 +980,7 @@ function ReimbursementSection({
         res.data.links.map((l) => ({
           id: crypto.randomUUID(),
           otherTransactionId: l.otherTransactionId,
+          otherLabel: `${l.otherDescription} · ${l.otherDate} · ${format(l.otherAmountCents)}`,
           categoryId: l.categoryId,
           categoryName: l.categoryName,
           amountCents: l.amountCents,
@@ -997,14 +999,21 @@ function ReimbursementSection({
   }, [transactionId, candidateType]);
 
   const candidateById = useMemo(() => new Map(candidates.map((c) => [c.id, c])), [candidates]);
-  const candidateItems = useMemo<SearchableSelectItem[]>(
-    () =>
-      candidates.map((c) => ({
-        value: c.id,
-        label: `${c.description} · ${c.date} · ${format(c.amountCents)}`,
-      })),
-    [candidates],
-  );
+  const candidateItems = useMemo<SearchableSelectItem[]>(() => {
+    const items = candidates.map((c) => ({
+      value: c.id,
+      label: `${c.description} · ${c.date} · ${format(c.amountCents)}`,
+    }));
+    // Preserve already-linked counterparts that fall outside the candidate window.
+    const known = new Set(items.map((i) => i.value));
+    for (const r of rows) {
+      if (r.otherTransactionId && !known.has(r.otherTransactionId)) {
+        items.push({ value: r.otherTransactionId, label: r.otherLabel ?? r.otherTransactionId });
+        known.add(r.otherTransactionId);
+      }
+    }
+    return items;
+  }, [candidates, rows]);
 
   const ownCategoryItems = useMemo<SearchableSelectItem[]>(
     () =>
@@ -1037,6 +1046,7 @@ function ReimbursementSection({
       {
         id: crypto.randomUUID(),
         otherTransactionId: null,
+        otherLabel: null,
         categoryId: null,
         categoryName: null,
         amountCents: 0,
