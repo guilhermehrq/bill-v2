@@ -51,7 +51,7 @@ describe("applyReimbursements", () => {
   });
 });
 
-import { validateAllocations } from "./reimbursements";
+import { validateAllocations, validateExpenseReimbursements } from "./reimbursements";
 
 const EXP1 = "11111111-1111-1111-1111-111111111111";
 
@@ -106,5 +106,74 @@ describe("validateAllocations", () => {
       expenseSplitsById: splits,
     });
     expect(r.ok).toBe(false);
+  });
+});
+
+const REIMB1 = "r1111111-1111-1111-1111-111111111111";
+const REIMB2 = "r2222222-2222-2222-2222-222222222222";
+const CAT_X = "cx111111-1111-1111-1111-111111111111";
+const CAT_Y = "cy222222-2222-2222-2222-222222222222";
+const CAT_Z = "cz333333-3333-3333-3333-333333333333";
+
+describe("validateExpenseReimbursements", () => {
+  const expenseSplits = [
+    { categoryId: CAT_X, amountCents: 20000 },
+    { categoryId: CAT_Y, amountCents: 10000 },
+  ];
+
+  it("accepts valid links within category splits and reimbursement caps", () => {
+    const r = validateExpenseReimbursements({
+      expenseSplits,
+      links: [
+        { reimbursementTransactionId: REIMB1, categoryId: CAT_X, amountCents: 15000 },
+        { reimbursementTransactionId: REIMB1, categoryId: CAT_Y, amountCents: 5000 },
+      ],
+      reimbursementAmountById: { [REIMB1]: 30000 },
+      otherAllocatedByReimbursement: { [REIMB1]: 0 },
+    });
+    expect(r.ok).toBe(true);
+  });
+
+  it("rejects a link to a category not on the expense", () => {
+    const r = validateExpenseReimbursements({
+      expenseSplits,
+      links: [{ reimbursementTransactionId: REIMB1, categoryId: CAT_Z, amountCents: 100 }],
+      reimbursementAmountById: { [REIMB1]: 50000 },
+      otherAllocatedByReimbursement: {},
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/categoria/i);
+  });
+
+  it("rejects when per-category links exceed that category's split", () => {
+    const r = validateExpenseReimbursements({
+      expenseSplits,
+      links: [{ reimbursementTransactionId: REIMB1, categoryId: CAT_Y, amountCents: 12000 }],
+      reimbursementAmountById: { [REIMB1]: 50000 },
+      otherAllocatedByReimbursement: {},
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/abatimento/i);
+  });
+
+  it("rejects when other-expense allocations + new links exceed a reimbursement's amount", () => {
+    const r = validateExpenseReimbursements({
+      expenseSplits,
+      links: [{ reimbursementTransactionId: REIMB2, categoryId: CAT_X, amountCents: 8000 }],
+      reimbursementAmountById: { [REIMB2]: 10000 },
+      otherAllocatedByReimbursement: { [REIMB2]: 5000 },
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/saldo/i);
+  });
+
+  it("accepts when other-expense allocations + new links exactly equal the reimbursement amount (boundary)", () => {
+    const r = validateExpenseReimbursements({
+      expenseSplits,
+      links: [{ reimbursementTransactionId: REIMB2, categoryId: CAT_X, amountCents: 5000 }],
+      reimbursementAmountById: { [REIMB2]: 10000 },
+      otherAllocatedByReimbursement: { [REIMB2]: 5000 },
+    });
+    expect(r.ok).toBe(true);
   });
 });
