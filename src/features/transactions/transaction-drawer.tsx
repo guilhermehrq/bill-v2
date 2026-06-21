@@ -34,8 +34,13 @@ import { format } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import {
   createTransactionAction,
+  loadReimbursementLinksAction,
   loadTransactionForEditAction,
+  saveExpenseReimbursementsAction,
+  saveReimbursementAllocationsAction,
+  searchReimbursementCandidatesAction,
   updateTransactionAction,
+  type ReimbursementCandidate,
 } from "./actions";
 import { buildCategoryOptions } from "./category-options";
 import { useTransactionDrawer } from "./transaction-drawer-store";
@@ -665,6 +670,14 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
             </div>
           )}
 
+          {editingId && type !== "transfer" && (
+            <ReimbursementSection
+              transactionId={editingId}
+              transactionType={type}
+              transactionAmountCents={amountCents}
+            />
+          )}
+
           {!editingId && type !== "transfer" && (
             <div className="rounded-md border">
               <button
@@ -916,6 +929,231 @@ function SplitEditor({
           )}
         </span>
       </div>
+    </div>
+  );
+}
+
+type ReimbRow = {
+  id: string;
+  otherTransactionId: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  amountCents: number;
+};
+
+// Adaptive reimbursement linker. On an expense it links incoming reimbursements
+// (abating one of the expense's categories); on a reimbursement income it links
+// the expenses it covers (and which category of each). Loads and saves its own
+// data, independent of the main transaction form.
+function ReimbursementSection({
+  transactionId,
+  transactionType,
+  transactionAmountCents,
+}: {
+  transactionId: string;
+  transactionType: TransactionTypeValue;
+  transactionAmountCents: number;
+}) {
+  const isExpenseSide = transactionType === "expense";
+  const candidateType = isExpenseSide ? "income" : "expense";
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [rows, setRows] = useState<ReimbRow[]>([]);
+  const [ownCategories, setOwnCategories] = useState<
+    { categoryId: string | null; categoryName: string | null }[]
+  >([]);
+  const [candidates, setCandidates] = useState<ReimbursementCandidate[]>([]);
+  const [saving, startSaving] = useTransition();
+
+  function load() {
+    setLoading(true);
+    loadReimbursementLinksAction(transactionId).then((res) => {
+      if (!res.ok) {
+        setError(res.error);
+        setLoading(false);
+        return;
+      }
+      setOwnCategories(res.data.ownCategories);
+      setRows(
+        res.data.links.map((l) => ({
+          id: crypto.randomUUID(),
+          otherTransactionId: l.otherTransactionId,
+          categoryId: l.categoryId,
+          categoryName: l.categoryName,
+          amountCents: l.amountCents,
+        })),
+      );
+      setLoading(false);
+    });
+  }
+
+  useEffect(() => {
+    load();
+    searchReimbursementCandidatesAction({ forType: candidateType }).then((res) => {
+      if (res.ok) setCandidates(res.data);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transactionId, candidateType]);
+
+  const candidateById = useMemo(() => new Map(candidates.map((c) => [c.id, c])), [candidates]);
+  const candidateItems = useMemo<SearchableSelectItem[]>(
+    () =>
+      candidates.map((c) => ({
+        value: c.id,
+        label: `${c.description} · ${c.date} · ${format(c.amountCents)}`,
+      })),
+    [candidates],
+  );
+
+  const ownCategoryItems = useMemo<SearchableSelectItem[]>(
+    () =>
+      ownCategories.map((c) => ({
+        value: c.categoryId ?? "none",
+        label: c.categoryName ?? "Sem categoria",
+      })),
+    [ownCategories],
+  );
+
+  function rowCategoryItems(row: ReimbRow): SearchableSelectItem[] {
+    if (isExpenseSide) return ownCategoryItems;
+    const cand = row.otherTransactionId ? candidateById.get(row.otherTransactionId) : undefined;
+    const items = (cand?.categories ?? []).map((c) => ({
+      value: c.categoryId ?? "none",
+      label: c.categoryName ?? "Sem categoria",
+    }));
+    // Preserve a saved category even if its expense isn't in the loaded candidates.
+    if (!items.some((i) => i.value === (row.categoryId ?? "none"))) {
+      items.push({ value: row.categoryId ?? "none", label: row.categoryName ?? "Sem categoria" });
+    }
+    return items;
+  }
+
+  const update = (id: string, patch: Partial<ReimbRow>) =>
+    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const addRow = () =>
+    setRows((rs) => [
+      ...rs,
+      {
+        id: crypto.randomUUID(),
+        otherTransactionId: null,
+        categoryId: null,
+        categoryName: null,
+        amountCents: 0,
+      },
+    ]);
+  const removeRow = (id: string) => setRows((rs) => rs.filter((r) => r.id !== id));
+
+  const allocated = rows.reduce((s, r) => s + r.amountCents, 0);
+
+  function handleSave() {
+    setError(null);
+    const valid = rows.filter((r) => r.otherTransactionId && r.amountCents > 0);
+    startSaving(async () => {
+      const res = isExpenseSide
+        ? await saveExpenseReimbursementsAction({
+            expenseTransactionId: transactionId,
+            links: valid.map((r) => ({
+              reimbursementTransactionId: r.otherTransactionId!,
+              categoryId: r.categoryId,
+              amountCents: r.amountCents,
+            })),
+          })
+        : await saveReimbursementAllocationsAction({
+            reimbursementTransactionId: transactionId,
+            allocations: valid.map((r) => ({
+              expenseTransactionId: r.otherTransactionId!,
+              categoryId: r.categoryId,
+              amountCents: r.amountCents,
+            })),
+          });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      toast.success("Reembolsos atualizados");
+      load();
+    });
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border p-3">
+      <div className="flex items-center justify-between">
+        <Label>{isExpenseSide ? "Reembolsado por" : "Reembolsa as despesas"}</Label>
+        <span className="text-muted-foreground text-xs">
+          {isExpenseSide
+            ? `líquido ${format(Math.max(0, transactionAmountCents - allocated))}`
+            : `alocado ${format(allocated)} de ${format(transactionAmountCents)} · sobra ${format(Math.max(0, transactionAmountCents - allocated))}`}
+        </span>
+      </div>
+
+      {error && <p className="text-expense text-xs">{error}</p>}
+
+      {loading ? (
+        <p className="text-muted-foreground text-xs">Carregando…</p>
+      ) : (
+        <>
+          {rows.map((r) => (
+            <div key={r.id} className="flex items-center gap-2">
+              <div className="flex-1">
+                <SearchableSelect
+                  value={r.otherTransactionId}
+                  onValueChange={(v) => update(r.id, { otherTransactionId: v })}
+                  items={candidateItems}
+                  placeholder={isExpenseSide ? "Reembolso (entrada)…" : "Despesa…"}
+                  searchPlaceholder="Buscar…"
+                  emptyMessage="Nada encontrado"
+                />
+              </div>
+              <div className="w-36">
+                <SearchableSelect
+                  value={r.categoryId ?? "none"}
+                  onValueChange={(v) =>
+                    update(r.id, { categoryId: v === "none" || v === null ? null : v })
+                  }
+                  items={rowCategoryItems(r)}
+                  placeholder="Categoria"
+                  searchPlaceholder="Categoria…"
+                  emptyMessage="Sem categorias"
+                />
+              </div>
+              <div className="w-28">
+                <MoneyInput
+                  valueCents={r.amountCents}
+                  onChange={(v) => update(r.id, { amountCents: v })}
+                />
+              </div>
+              <button
+                type="button"
+                className="text-muted-foreground text-xs"
+                aria-label="Remover"
+                onClick={() => removeRow(r.id)}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground text-xs underline"
+              onClick={addRow}
+            >
+              + Adicionar
+            </button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleSave}
+              disabled={saving}
+            >
+              {saving ? "Salvando…" : "Salvar reembolsos"}
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

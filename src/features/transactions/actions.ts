@@ -665,9 +665,15 @@ function mapLinkRow(r: Record<string, unknown>): ReimbursementLink {
 
 // Loads existing reimbursement links for a transaction, from its own perspective.
 // For an expense: the reimbursements that cover it. For an income: the expenses it covers.
-export async function loadReimbursementLinksAction(
-  transactionId: string,
-): Promise<ActionResult<{ side: "expense" | "income" | "other"; links: ReimbursementLink[] }>> {
+export type ReimbursementOwnCategory = { categoryId: string | null; categoryName: string | null };
+
+export async function loadReimbursementLinksAction(transactionId: string): Promise<
+  ActionResult<{
+    side: "expense" | "income" | "other";
+    links: ReimbursementLink[];
+    ownCategories: ReimbursementOwnCategory[];
+  }>
+> {
   const uid = await requireUserId();
   if (typeof uid !== "string") return { ok: false, error: uid.error };
 
@@ -689,7 +695,18 @@ export async function loadReimbursementLinksAction(
       WHERE ra.user_id = ${uid} AND ra.expense_transaction_id = ${transactionId}
       ORDER BY other.date DESC
     `);
-    return { ok: true, data: { side: "expense", links: rows.map(mapLinkRow) } };
+    const catRows = await db.execute(sql`
+      SELECT s.category_id, c.name AS category_name
+      FROM transaction_category_splits s
+      LEFT JOIN categories c ON c.id = s.category_id
+      WHERE s.user_id = ${uid} AND s.transaction_id = ${transactionId}
+      ORDER BY s.amount_cents DESC
+    `);
+    const ownCategories = catRows.map((r) => ({
+      categoryId: (r.category_id as string | null) ?? null,
+      categoryName: (r.category_name as string | null) ?? null,
+    }));
+    return { ok: true, data: { side: "expense", links: rows.map(mapLinkRow), ownCategories } };
   }
   if (tx0.type === "income") {
     const rows = await db.execute(sql`
@@ -702,9 +719,9 @@ export async function loadReimbursementLinksAction(
       WHERE ra.user_id = ${uid} AND ra.reimbursement_transaction_id = ${transactionId}
       ORDER BY other.date DESC
     `);
-    return { ok: true, data: { side: "income", links: rows.map(mapLinkRow) } };
+    return { ok: true, data: { side: "income", links: rows.map(mapLinkRow), ownCategories: [] } };
   }
-  return { ok: true, data: { side: "other", links: [] } };
+  return { ok: true, data: { side: "other", links: [], ownCategories: [] } };
 }
 
 export type ReimbursementCandidateCategory = {
@@ -739,7 +756,7 @@ export async function searchReimbursementCandidatesAction(input: {
     WHERE user_id = ${uid} AND type = ${forType}
       ${q ? sql`AND description ILIKE ${`%${q}%`}` : sql``}
     ORDER BY date DESC
-    LIMIT 20
+    LIMIT 50
   `);
   const ids = rows.map((r) => r.id as string);
 
