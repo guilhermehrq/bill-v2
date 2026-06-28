@@ -1,8 +1,10 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CreditCardModeSelector } from "@/features/settings/credit-card-mode-selector";
 import type { CreditCardReportMode } from "@/features/settings/queries";
+import type { FormAccountOption } from "@/features/transactions/types";
 import { format as formatMoney } from "@/lib/money";
 import type { ComparisonData, ReportData } from "../queries";
+import { AccountCardFilter } from "./account-card-filter";
 import { CategoryReportSection } from "./category-report-section";
 import { ComparisonView } from "./comparison-view";
 import { EvolutionChart } from "./evolution-chart";
@@ -17,6 +19,10 @@ type Props = {
   periodLabel: string;
   previousLabel: string;
   creditCardMode: CreditCardReportMode;
+  accounts: FormAccountOption[];
+  cards: FormAccountOption[];
+  accountId: string | null;
+  cardId: string | null;
 };
 
 export function ReportsView({
@@ -26,6 +32,10 @@ export function ReportsView({
   periodLabel,
   previousLabel,
   creditCardMode,
+  accounts,
+  cards,
+  accountId,
+  cardId,
 }: Props) {
   const hasData = data.summary.transactionCount > 0;
 
@@ -39,6 +49,12 @@ export function ReportsView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <AccountCardFilter
+            accounts={accounts}
+            cards={cards}
+            accountId={accountId}
+            cardId={cardId}
+          />
           <PeriodSelector value={period} />
           <CreditCardModeSelector currentMode={creditCardMode} />
           <ExportCsvButton data={data} periodLabel={periodLabel} />
@@ -79,6 +95,8 @@ export function ReportsView({
             type="expense"
             from={data.from}
             to={data.to}
+            accountId={accountId}
+            cardId={cardId}
             emptyMessage="Sem despesas categorizadas no período."
           />
 
@@ -90,6 +108,8 @@ export function ReportsView({
             type="income"
             from={data.from}
             to={data.to}
+            accountId={accountId}
+            cardId={cardId}
             emptyMessage="Sem receitas categorizadas no período."
           />
 

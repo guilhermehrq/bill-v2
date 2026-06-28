@@ -54,6 +54,10 @@ export type TransactionListItem = {
   id: string;
   description: string;
   amountCents: number;
+  // Amount to display in the list. Equals `amountCents`, except when filtering
+  // by category on a split transaction — then it's the sum of the splits that
+  // match the active category filter (the portion the user is looking at).
+  displayAmountCents: number;
   type: "income" | "expense" | "transfer";
   date: string;
   isPaid: boolean;
@@ -111,14 +115,18 @@ export async function searchTransactions(
     );
   }
 
+  const filteringByCard = Boolean(filters.cardIds && filters.cardIds.length > 0);
+
   // Statement mode filtering:
   //  - cashflow: only entries that affect the cash balance directly. Hide
   //    individual card purchases (they'll be replaced by virtual invoice rows
   //    elsewhere). Keep transfers, account income/expense, and invoice payments.
+  //    Exception: when the user filters by a specific card, surface that card's
+  //    individual purchases (otherwise the filter would return nothing).
   //  - all_entries: show everything except invoice payments (avoid duplication
   //    with the individual card purchases that ARE shown in this mode).
   if (filters.mode === "cashflow") {
-    clauses.push(isNull(transactions.creditCardId));
+    if (!filteringByCard) clauses.push(isNull(transactions.creditCardId));
   } else if (filters.mode === "all_entries") {
     clauses.push(sql`NOT (${transactions.tags} @> ARRAY['pagamento-fatura']::text[])`);
   }
@@ -269,36 +277,51 @@ export async function searchTransactions(
     }
   }
 
-  const items = rows.map<TransactionListItem>((r) => ({
-    id: r.id,
-    description: r.description,
-    amountCents: Number(r.amountCents),
-    type: r.type,
-    date: r.date,
-    isPaid: r.isPaid,
-    notes: r.notes,
-    transferDirection: r.transferDirection,
-    transferPairId: r.transferPairId,
-    installmentNumber: r.installmentNumber,
-    installmentTotal: r.installmentTotal,
-    tags: r.tags ?? [],
-    account: r.accountId
-      ? {
-          id: r.accountId,
-          name: r.accountName!,
-          color: r.accountColor,
-          icon: r.accountIcon,
-        }
-      : null,
-    card: r.cardId
-      ? { id: r.cardId, name: r.cardName!, color: r.cardColor, icon: r.cardIcon }
-      : null,
-    pairAccount: r.transferPairId ? (pairAccountByPairId.get(r.transferPairId) ?? null) : null,
-    categories: catByTx.get(r.id) ?? [],
-    category: (catByTx.get(r.id) ?? [])[0] ?? null,
-    reimbursedCents: reimbursedByExpense.get(r.id) ?? 0,
-    reimbursementCount: linkedExpensesByReimb.get(r.id)?.size ?? 0,
-  }));
+  const categoryFilter =
+    filters.categoryIds && filters.categoryIds.length > 0 ? new Set(filters.categoryIds) : null;
+
+  const items = rows.map<TransactionListItem>((r) => {
+    const cats = catByTx.get(r.id) ?? [];
+    const fullAmount = Number(r.amountCents);
+    // When a category filter is active, show only the portion allocated to the
+    // filtered category/categories on split transactions.
+    const displayAmountCents = categoryFilter
+      ? cats
+          .filter((c) => c.id && categoryFilter.has(c.id))
+          .reduce((sum, c) => sum + c.amountCents, 0) || fullAmount
+      : fullAmount;
+    return {
+      id: r.id,
+      description: r.description,
+      amountCents: fullAmount,
+      displayAmountCents,
+      type: r.type,
+      date: r.date,
+      isPaid: r.isPaid,
+      notes: r.notes,
+      transferDirection: r.transferDirection,
+      transferPairId: r.transferPairId,
+      installmentNumber: r.installmentNumber,
+      installmentTotal: r.installmentTotal,
+      tags: r.tags ?? [],
+      account: r.accountId
+        ? {
+            id: r.accountId,
+            name: r.accountName!,
+            color: r.accountColor,
+            icon: r.accountIcon,
+          }
+        : null,
+      card: r.cardId
+        ? { id: r.cardId, name: r.cardName!, color: r.cardColor, icon: r.cardIcon }
+        : null,
+      pairAccount: r.transferPairId ? (pairAccountByPairId.get(r.transferPairId) ?? null) : null,
+      categories: cats,
+      category: cats[0] ?? null,
+      reimbursedCents: reimbursedByExpense.get(r.id) ?? 0,
+      reimbursementCount: linkedExpensesByReimb.get(r.id)?.size ?? 0,
+    };
+  });
 
   return {
     items,
@@ -369,6 +392,7 @@ export async function getTransactionById(
     id: row.id,
     description: row.description,
     amountCents: Number(row.amountCents),
+    displayAmountCents: Number(row.amountCents),
     type: row.type,
     date: row.date,
     isPaid: row.isPaid,

@@ -48,7 +48,7 @@ export function TransactionRow({ transaction: t }: Props) {
       : isPositive
         ? "text-income"
         : "text-foreground";
-  const amountLabel = `${amountSign}${amountSign ? " " : ""}${format(t.amountCents)}`;
+  const amountLabel = `${amountSign}${amountSign ? " " : ""}${format(t.displayAmountCents)}`;
 
   const installmentSuffix =
     t.installmentNumber && t.installmentTotal

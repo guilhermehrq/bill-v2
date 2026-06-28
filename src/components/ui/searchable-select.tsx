@@ -76,11 +76,12 @@ export function SearchableSelect({
     }
     if (groupMap.size > 0) {
       const groups: Array<{ name: string; items: SearchableSelectItem[] }> = [];
+      // Ungrouped items (e.g. a leading "Todas" reset) render first, label-less.
+      if (ungrouped.length > 0) {
+        groups.push({ name: "", items: ungrouped });
+      }
       for (const [name, groupItems] of groupMap) {
         groups.push({ name, items: groupItems });
-      }
-      if (ungrouped.length > 0) {
-        groups.push({ name: "Outros", items: ungrouped });
       }
       return { rootItems: groups, hasGroups: true };
     }
@@ -124,7 +125,7 @@ export function SearchableSelect({
         <Combobox.Positioner sideOffset={4} className="isolate z-50">
           <Combobox.Popup
             className={cn(
-              "bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative isolate z-50 flex max-h-[min(var(--available-height),20rem)] w-(--anchor-width) min-w-44 origin-(--transform-origin) flex-col overflow-hidden rounded-lg shadow-md ring-1 duration-100",
+              "bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative isolate z-50 flex max-h-[min(var(--available-height),20rem)] w-max max-w-[min(24rem,calc(100vw-1.5rem))] min-w-(--anchor-width) origin-(--transform-origin) flex-col overflow-hidden rounded-lg shadow-md ring-1 duration-100",
             )}
           >
             <div className="border-input flex items-center gap-1.5 border-b px-2.5 py-1.5">
@@ -139,9 +140,11 @@ export function SearchableSelect({
               {hasGroups
                 ? (group: { name: string; items: SearchableSelectItem[] }) => (
                     <Combobox.Group key={group.name} items={group.items} className="scroll-my-1">
-                      <Combobox.GroupLabel className="text-muted-foreground px-1.5 py-1 text-xs">
-                        {group.name}
-                      </Combobox.GroupLabel>
+                      {group.name ? (
+                        <Combobox.GroupLabel className="text-muted-foreground px-1.5 py-1 text-xs">
+                          {group.name}
+                        </Combobox.GroupLabel>
+                      ) : null}
                       <Combobox.Collection>
                         {(item: SearchableSelectItem) => (
                           <SearchableItem key={item.value} item={item} />
@@ -169,7 +172,7 @@ function SearchableItem({ item }: { item: SearchableSelectItem }) {
       className="focus:bg-accent focus:text-accent-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
     >
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        {item.node ?? <span className="truncate">{item.label}</span>}
+        {item.node ?? <span className="break-words">{item.label}</span>}
       </span>
       <Combobox.ItemIndicator className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
         <CheckIcon className="size-4" />

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getUserSettings, type StatementViewMode } from "@/features/settings/queries";
 import { type TransactionFilters } from "@/features/transactions/list-queries";
+import { listFormCardOptions } from "@/features/cards/queries";
 import { listFormAccountOptions, listFormCategoryOptions } from "@/features/transactions/queries";
 import { loadStatement } from "@/features/transactions/statement-data";
 import { StatementModeToggle } from "@/features/transactions/statement-mode-toggle";
@@ -18,6 +19,7 @@ type SearchParams = Promise<{
   month?: string;
   q?: string;
   account?: string;
+  card?: string;
   category?: string;
   type?: string;
   from?: string;
@@ -49,6 +51,7 @@ export default async function ExtratoPage({ searchParams }: { searchParams: Sear
     to,
     search: params.q,
     accountIds: params.account ? [params.account] : undefined,
+    cardIds: params.card ? [params.card] : undefined,
     categoryIds: params.category ? [params.category] : undefined,
     types: params.type ? ([params.type] as TransactionFilters["types"]) : undefined,
     mode,
@@ -56,8 +59,9 @@ export default async function ExtratoPage({ searchParams }: { searchParams: Sear
 
   const page = params.page ? Math.max(0, Number(params.page) - 1) : 0;
 
-  const [accounts, categories, statement] = await Promise.all([
+  const [accounts, cards, categories, statement] = await Promise.all([
     listFormAccountOptions(user.id),
+    listFormCardOptions(user.id),
     listFormCategoryOptions(user.id),
     loadStatement(user.id, filters, page),
   ]);
@@ -84,7 +88,7 @@ export default async function ExtratoPage({ searchParams }: { searchParams: Sear
         <StatementModeToggle current={mode} defaultMode={settings.statementViewMode} />
       </header>
 
-      <FiltersBar accounts={accounts} categories={categories} />
+      <FiltersBar accounts={accounts} cards={cards} categories={categories} />
 
       <TransactionsList items={statement.items} />
 

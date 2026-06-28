@@ -26,6 +26,9 @@ type Input = {
   from: string; // YYYY-MM-DD
   to: string; // YYYY-MM-DD
   type: "income" | "expense";
+  // Optional account/card scope (mirrors the report-level filter).
+  accountId?: string | null;
+  cardId?: string | null;
 };
 
 export async function loadCategoryReportTransactionsAction(
@@ -64,6 +67,12 @@ export async function loadCategoryReportTransactionsAction(
       ? sql`s.category_id IS NULL`
       : sql`s.category_id = ${input.categoryId}`;
 
+  const filterClause = input.cardId
+    ? sql`AND transactions.credit_card_id = ${input.cardId}`
+    : input.accountId
+      ? sql`AND transactions.account_id = ${input.accountId}`
+      : sql``;
+
   const rows = await db.execute(sql`
     SELECT
       transactions.id,
@@ -85,6 +94,7 @@ export async function loadCategoryReportTransactionsAction(
       AND transactions.type = ${input.type}
       AND ${categoryClause}
       AND ${bucket} BETWEEN ${input.from}::date AND ${input.to}::date
+      ${filterClause}
     ORDER BY transactions.date DESC, transactions.created_at DESC
   `);
 

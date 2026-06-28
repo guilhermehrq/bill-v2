@@ -62,6 +62,13 @@ export type ReportSummary = {
   transactionCount: number;
 };
 
+// Scope a report to a single account or a single card. Mutually exclusive in
+// the UI; when both are set, the card wins.
+export type ReportFilter = {
+  accountId?: string | null;
+  cardId?: string | null;
+};
+
 export type ReportData = {
   from: string; // YYYY-MM-DD
   to: string; // YYYY-MM-DD
@@ -93,13 +100,30 @@ export function bucketDateExpr(mode: CreditCardReportMode): SQL<Date> {
   }
 }
 
+// Drizzle condition scoping a query to a single account/card (undefined = none).
+function reportFilterCond(filter: ReportFilter): SQL | undefined {
+  if (filter.cardId) return eq(transactions.creditCardId, filter.cardId);
+  if (filter.accountId) return eq(transactions.accountId, filter.accountId);
+  return undefined;
+}
+
+// Raw-SQL variant (prefixed with AND, empty when unscoped) for the hand-written
+// category aggregation query.
+function reportFilterSql(filter: ReportFilter): SQL {
+  if (filter.cardId) return sql`AND transactions.credit_card_id = ${filter.cardId}`;
+  if (filter.accountId) return sql`AND transactions.account_id = ${filter.accountId}`;
+  return sql``;
+}
+
 export async function loadReportData(
   userId: string,
   from: string, // YYYY-MM-DD
   to: string, // YYYY-MM-DD
   mode: CreditCardReportMode,
+  filter: ReportFilter = {},
 ): Promise<ReportData> {
   const bucket = bucketDateExpr(mode);
+  const filterCond = reportFilterCond(filter);
 
   const [summaryRow] = (await db
     .select({
@@ -117,6 +141,7 @@ export async function loadReportData(
         notInvoicePayment(),
         gte(bucket, sql`${from}::date`),
         lte(bucket, sql`${to}::date`),
+        filterCond,
       ),
     )) as [{ income: number | string; expense: number | string; count: number }];
 
@@ -128,7 +153,13 @@ export async function loadReportData(
   let summaryIncome = incomeCents;
   let summaryExpense = expenseCents;
   if (reimbursementViewMode === "net") {
-    const { expCents, incCents } = await periodReimbursementDeductions(userId, from, to, mode);
+    const { expCents, incCents } = await periodReimbursementDeductions(
+      userId,
+      from,
+      to,
+      mode,
+      filter,
+    );
     summaryExpense = Math.max(0, expenseCents - expCents);
     summaryIncome = Math.max(0, incomeCents - incCents);
   }
@@ -140,6 +171,7 @@ export async function loadReportData(
     bucket,
     "expense",
     reimbursementViewMode,
+    filter,
   );
   const incomeRaw = await loadCategoryRowsByType(
     userId,
@@ -148,6 +180,7 @@ export async function loadReportData(
     bucket,
     "income",
     reimbursementViewMode,
+    filter,
   );
 
   const toCategoryRow = (r: RawCategoryRow): CategoryRow => ({
@@ -187,6 +220,7 @@ export async function loadReportData(
         notInvoicePayment(),
         gte(bucket, sql`${from}::date`),
         lte(bucket, sql`${to}::date`),
+        filterCond,
       ),
     )
     .groupBy(sql`date_trunc('month', ${bucket})`)
@@ -241,7 +275,9 @@ async function loadCategoryRowsByType(
   bucket: SQL<Date>,
   type: "expense" | "income",
   reimbursementMode: ReimbursementViewMode,
+  filter: ReportFilter = {},
 ): Promise<RawCategoryRow[]> {
+  const filterSql = reportFilterSql(filter);
   // No alias on transactions/credit_card_invoices: bucketDateExpr references
   // them by their full names, so aliasing would produce "invalid reference
   // to FROM-clause entry".
@@ -278,6 +314,7 @@ async function loadCategoryRowsByType(
       AND transactions.type = ${type}
       AND ${NOT_INVOICE_PAYMENT_SQL}
       AND ${bucket} BETWEEN ${from}::date AND ${to}::date
+      ${filterSql}
     GROUP BY c.id, c.parent_id, c.name, c.color, c.icon, p.name, p.color, p.icon
     ORDER BY SUM(s.amount_cents) DESC
   `);
@@ -425,10 +462,11 @@ export async function loadComparisonData(
   current: { from: string; to: string },
   previous: { from: string; to: string },
   mode: CreditCardReportMode,
+  filter: ReportFilter = {},
 ): Promise<ComparisonData> {
   const [a, b] = await Promise.all([
-    loadReportData(userId, current.from, current.to, mode),
-    loadReportData(userId, previous.from, previous.to, mode),
+    loadReportData(userId, current.from, current.to, mode, filter),
+    loadReportData(userId, previous.from, previous.to, mode, filter),
   ]);
 
   return {

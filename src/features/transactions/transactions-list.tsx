@@ -95,11 +95,13 @@ function signedAmount(it: StatementItem): number {
   if (it.kind === "invoice") {
     return it.status === "paid" ? 0 : -it.remainingCents;
   }
-  if (it.type === "income") return it.amountCents;
-  if (it.type === "expense") return -it.amountCents;
+  // displayAmountCents reflects the category-filtered portion when a category
+  // filter is active, so day totals match the per-row amounts.
+  if (it.type === "income") return it.displayAmountCents;
+  if (it.type === "expense") return -it.displayAmountCents;
   if (it.type === "transfer") {
-    if (it.transferDirection === "in") return it.amountCents;
-    if (it.transferDirection === "out") return -it.amountCents;
+    if (it.transferDirection === "in") return it.displayAmountCents;
+    if (it.transferDirection === "out") return -it.displayAmountCents;
   }
   return 0;
 }

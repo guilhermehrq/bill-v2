@@ -19,8 +19,12 @@ import type { FormAccountOption, FormCategoryOption } from "./types";
 
 type Props = {
   accounts: FormAccountOption[];
+  cards: FormAccountOption[];
   categories: FormCategoryOption[];
 };
+
+const ACCOUNT_PREFIX = "acc:";
+const CARD_PREFIX = "card:";
 
 const TYPE_LABELS: Record<string, string> = {
   income: "Receitas",
@@ -28,27 +32,51 @@ const TYPE_LABELS: Record<string, string> = {
   transfer: "Transferências",
 };
 
-export function TransactionFilters({ accounts, categories }: Props) {
+export function TransactionFilters({ accounts, cards, categories }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
 
   const currentMonth = searchParams.get("month") ?? defaultMonth();
-  const accountId = searchParams.get("account") ?? "all";
+  const accountParam = searchParams.get("account");
+  const cardParam = searchParams.get("card");
   const categoryId = searchParams.get("category") ?? "all";
   const type = searchParams.get("type") ?? "all";
   const initialQuery = searchParams.get("q") ?? "";
 
   const [search, setSearch] = useState(initialQuery);
 
-  const accountItems = useMemo<SearchableSelectItem[]>(
+  // One combined "Conta / Cartão" select. Accounts and cards live in separate
+  // tables, so values are prefixed and persisted to distinct URL params.
+  const accountCardValue = cardParam
+    ? `${CARD_PREFIX}${cardParam}`
+    : accountParam
+      ? `${ACCOUNT_PREFIX}${accountParam}`
+      : "all";
+
+  const accountCardItems = useMemo<SearchableSelectItem[]>(
     () => [
       { value: "all", label: "Todas" },
-      ...accounts.map((a) => ({ value: a.id, label: a.name })),
+      ...accounts.map((a) => ({
+        value: `${ACCOUNT_PREFIX}${a.id}`,
+        label: a.name,
+        group: "Contas",
+      })),
+      ...cards.map((c) => ({ value: `${CARD_PREFIX}${c.id}`, label: c.name, group: "Cartões" })),
     ],
-    [accounts],
+    [accounts, cards],
   );
+
+  function handleAccountCardChange(value: string | null) {
+    if (!value || value === "all") {
+      pushParams({ account: null, card: null });
+    } else if (value.startsWith(CARD_PREFIX)) {
+      pushParams({ card: value.slice(CARD_PREFIX.length), account: null });
+    } else {
+      pushParams({ account: value.slice(ACCOUNT_PREFIX.length), card: null });
+    }
+  }
 
   const categoryItems = useMemo<SearchableSelectItem[]>(
     () => [{ value: "all", label: "Todas" }, ...buildCategoryOptions(categories)],
@@ -82,9 +110,13 @@ export function TransactionFilters({ accounts, categories }: Props) {
   const activeChips: Array<{ key: string; label: string }> = [];
   if (type !== "all")
     activeChips.push({ key: "type", label: `Tipo: ${TYPE_LABELS[type] ?? type}` });
-  if (accountId !== "all") {
-    const a = accounts.find((x) => x.id === accountId);
+  if (accountParam) {
+    const a = accounts.find((x) => x.id === accountParam);
     if (a) activeChips.push({ key: "account", label: `Conta: ${a.name}` });
+  }
+  if (cardParam) {
+    const c = cards.find((x) => x.id === cardParam);
+    if (c) activeChips.push({ key: "card", label: `Cartão: ${c.name}` });
   }
   if (categoryId !== "all") {
     const c = categories.find((x) => x.id === categoryId);
@@ -125,16 +157,16 @@ export function TransactionFilters({ accounts, categories }: Props) {
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="filter-account" className="text-xs font-medium">
-            Conta
+            Conta / Cartão
           </Label>
           <SearchableSelect
             id="filter-account"
-            value={accountId}
-            onValueChange={(v) => pushParams({ account: v ?? "all" })}
-            items={accountItems}
+            value={accountCardValue}
+            onValueChange={handleAccountCardChange}
+            items={accountCardItems}
             placeholder="Todas"
-            searchPlaceholder="Buscar conta…"
-            emptyMessage="Nenhuma conta encontrada"
+            searchPlaceholder="Buscar conta ou cartão…"
+            emptyMessage="Nenhuma conta ou cartão encontrado"
           />
         </div>
 
@@ -214,7 +246,9 @@ export function TransactionFilters({ accounts, categories }: Props) {
           ))}
           <button
             type="button"
-            onClick={() => pushParams({ type: null, account: null, category: null, q: null })}
+            onClick={() =>
+              pushParams({ type: null, account: null, card: null, category: null, q: null })
+            }
             className="text-muted-foreground hover:text-foreground text-xs"
           >
             Limpar tudo

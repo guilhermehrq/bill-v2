@@ -67,7 +67,7 @@ export function CategoryNode({
           style={{ backgroundColor: color }}
           aria-hidden
         />
-        <span className="truncate">{category.name}</span>
+        <span className="break-words">{category.name}</span>
       </span>
     );
   }
@@ -85,7 +85,7 @@ export function CategoryNode({
           <span className="block size-2 rounded-full" style={{ backgroundColor: color }} />
         )}
       </span>
-      <span className="truncate">{category.name}</span>
+      <span className="break-words">{category.name}</span>
     </span>
   );
 }

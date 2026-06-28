@@ -1,7 +1,13 @@
 import "server-only";
 import { and, eq, gte, inArray, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, creditCardInvoices, creditCards, transactions } from "@/db/schema";
+import {
+  accounts,
+  creditCardInvoices,
+  creditCards,
+  transactionCategorySplits,
+  transactions,
+} from "@/db/schema";
 import {
   searchTransactions,
   type StatementMode,
@@ -63,8 +69,16 @@ export async function loadStatement(
   const result = await searchTransactions(userId, filters, page);
   const txItems: TxListItem[] = result.items.map((t) => ({ ...t, kind: "transaction" as const }));
 
+  // Virtual invoice rows only make sense in cashflow mode and when not scoped to
+  // a single account or card: filtering by a card surfaces its real purchases
+  // instead (so the invoice would double up), and filtering by an account hides
+  // card bills entirely.
+  const filteringBySubset = Boolean(
+    (filters.accountIds && filters.accountIds.length > 0) ||
+    (filters.cardIds && filters.cardIds.length > 0),
+  );
   let invoiceItems: InvoiceListItem[] = [];
-  if (mode === "cashflow") {
+  if (mode === "cashflow" && !filteringBySubset) {
     invoiceItems = await loadInvoiceVirtualItems(userId, filters);
   }
 
@@ -134,16 +148,15 @@ async function loadInvoiceVirtualItems(
   });
 }
 
-// Adds the same scoping clauses (account/card/category/type/search) that
-// `searchTransactions` applies, so the bottom-bar totals always reflect what
-// the visible list contains.
+// Adds the account/card/type/search scoping clauses that `searchTransactions`
+// applies, so the bottom-bar totals always reflect what the visible list
+// contains. Category scoping is handled separately (via the split table) because
+// totals must sum the per-category split amount, not the whole transaction.
 function appendListFilters(clauses: SQL[], filters: TransactionFilters) {
   if (filters.accountIds && filters.accountIds.length > 0)
     clauses.push(inArray(transactions.accountId, filters.accountIds));
   if (filters.cardIds && filters.cardIds.length > 0)
     clauses.push(inArray(transactions.creditCardId, filters.cardIds));
-  if (filters.categoryIds && filters.categoryIds.length > 0)
-    clauses.push(inArray(transactions.categoryId, filters.categoryIds));
   if (filters.types && filters.types.length > 0)
     clauses.push(inArray(transactions.type, filters.types));
   if (filters.search && filters.search.trim().length > 0) {
@@ -165,13 +178,15 @@ async function computeTotals(
   const from = filters.from;
   const to = filters.to;
 
+  const filteringByCard = Boolean(filters.cardIds && filters.cardIds.length > 0);
+  const categoryFiltered = Boolean(filters.categoryIds && filters.categoryIds.length > 0);
+
   // When the user is looking at a single account/card, a transfer is an
   // expense for the source account and an income for the destination. Without
   // such a filter, transfer legs cancel at the user level and we keep them
   // out of income/expense totals.
   const filteringByAccountSubset = Boolean(
-    (filters.accountIds && filters.accountIds.length > 0) ||
-    (filters.cardIds && filters.cardIds.length > 0),
+    (filters.accountIds && filters.accountIds.length > 0) || filteringByCard,
   );
   const transferAsIncome = filteringByAccountSubset
     ? sql`(${transactions.type} = 'transfer' AND ${transactions.transferDirection} = 'in')`
@@ -180,7 +195,47 @@ async function computeTotals(
     ? sql`(${transactions.type} = 'transfer' AND ${transactions.transferDirection} = 'out')`
     : sql`FALSE`;
 
-  if (mode === "all_entries") {
+  // Cashflow balance semantics (saldo, previsão) only apply to an account-scoped
+  // view. Filtering by a card or by a category has no "balance", so fall back to
+  // plain income/expense entry totals in those cases.
+  const useCashflowBalance = mode === "cashflow" && !filteringByCard && !categoryFiltered;
+
+  if (!useCashflowBalance) {
+    // Category filter: sum the matching per-category split amounts, not the full
+    // transaction amount, so the totals match the per-row values in the list.
+    if (categoryFiltered) {
+      const clauses: SQL[] = [
+        eq(transactions.userId, userId),
+        eq(transactionCategorySplits.userId, userId),
+        inArray(transactionCategorySplits.categoryId, filters.categoryIds!),
+        sql`NOT (${transactions.tags} @> ARRAY['pagamento-fatura']::text[])`,
+      ];
+      if (from) clauses.push(gte(transactions.date, from));
+      if (to) clauses.push(lte(transactions.date, to));
+      appendListFilters(clauses, filters);
+
+      const [row] = (await db
+        .select({
+          income: sql<number>`COALESCE(SUM(CASE WHEN ${transactions.type} = 'income' THEN ${transactionCategorySplits.amountCents} ELSE 0 END), 0)::bigint`,
+          expense: sql<number>`COALESCE(SUM(CASE WHEN ${transactions.type} = 'expense' THEN ${transactionCategorySplits.amountCents} ELSE 0 END), 0)::bigint`,
+        })
+        .from(transactions)
+        .innerJoin(
+          transactionCategorySplits,
+          eq(transactionCategorySplits.transactionId, transactions.id),
+        )
+        .where(and(...clauses))) as [{ income: number | string; expense: number | string }];
+
+      const income = Number(row?.income ?? 0);
+      const expense = Number(row?.expense ?? 0);
+      return {
+        mode: "all_entries",
+        incomeCents: income,
+        expenseCents: expense,
+        totalCents: income - expense,
+      };
+    }
+
     const clauses: SQL[] = [
       eq(transactions.userId, userId),
       sql`NOT (${transactions.tags} @> ARRAY['pagamento-fatura']::text[])`,

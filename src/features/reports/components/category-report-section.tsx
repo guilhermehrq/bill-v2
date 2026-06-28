@@ -19,6 +19,8 @@ type Props = {
   type: "expense" | "income";
   from: string;
   to: string;
+  accountId: string | null;
+  cardId: string | null;
   emptyMessage: string;
 };
 
@@ -34,6 +36,8 @@ export function CategoryReportSection({
   type,
   from,
   to,
+  accountId,
+  cardId,
   emptyMessage,
 }: Props) {
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
@@ -58,6 +62,8 @@ export function CategoryReportSection({
         from,
         to,
         type,
+        accountId,
+        cardId,
       });
       setLoadingLeaf((curr) => (curr === leafKey ? null : curr));
       if (!result.ok) {
@@ -75,10 +81,10 @@ export function CategoryReportSection({
     setTransactionsCache({});
     if (!expandedLeaf) return;
     fetchTransactions(expandedLeaf.key, expandedLeaf.categoryId, true);
-    // We intentionally only react to period/type changes; expandedLeaf
+    // We intentionally only react to period/type/scope changes; expandedLeaf
     // changes are handled by toggleLeaf directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, type]);
+  }, [from, to, type, accountId, cardId]);
 
   function toggleGroup(g: CategoryGroupRow) {
     const key = groupKey(g);
