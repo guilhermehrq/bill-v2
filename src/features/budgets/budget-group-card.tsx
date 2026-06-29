@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 import {
@@ -14,10 +14,12 @@ import { getIconComponent } from "@/lib/icons";
 import { format } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { deleteBudgetAction } from "./actions";
+import { BudgetCategoryDialog, type BudgetDrilldownTarget } from "./budget-category-dialog";
 import type { BudgetGroup, BudgetRow } from "./queries";
 
 type Props = {
   group: BudgetGroup;
+  month: string; // YYYY-MM-01
   daysElapsed: number;
   daysInMonth: number;
   onEdit: () => void;
@@ -25,8 +27,9 @@ type Props = {
 
 type RowState = "safe" | "attention" | "warning" | "over";
 
-export function BudgetGroupCard({ group, daysElapsed, daysInMonth, onEdit }: Props) {
+export function BudgetGroupCard({ group, month, daysElapsed, daysInMonth, onEdit }: Props) {
   const hasChildren = group.children.length > 0;
+  const [target, setTarget] = useState<BudgetDrilldownTarget | null>(null);
 
   return (
     <Card className="space-y-0 overflow-hidden p-0">
@@ -35,6 +38,7 @@ export function BudgetGroupCard({ group, daysElapsed, daysInMonth, onEdit }: Pro
         daysElapsed={daysElapsed}
         daysInMonth={daysInMonth}
         onEdit={onEdit}
+        onOpenTransactions={setTarget}
         hasChildren={hasChildren}
       />
       {hasChildren && (
@@ -46,13 +50,41 @@ export function BudgetGroupCard({ group, daysElapsed, daysInMonth, onEdit }: Pro
               daysElapsed={daysElapsed}
               daysInMonth={daysInMonth}
               onEdit={onEdit}
+              onOpenTransactions={setTarget}
               divider={i > 0}
             />
           ))}
         </div>
       )}
+      <BudgetCategoryDialog
+        open={target !== null}
+        onOpenChange={(o) => {
+          if (!o) setTarget(null);
+        }}
+        month={month}
+        target={target}
+      />
     </Card>
   );
+}
+
+// Stops a click/keypress on the actions menu from also opening the drill-down
+// dialog (the menu lives inside the clickable row).
+function stop(e: React.MouseEvent) {
+  e.stopPropagation();
+}
+
+function stopKey(e: React.KeyboardEvent) {
+  e.stopPropagation();
+}
+
+// Enter/Space activate a row the same way a click does (the row is a div with
+// role="button" because it can't be a real <button> — it contains a menu button).
+function onRowKeyDown(e: React.KeyboardEvent, action: () => void) {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    action();
+  }
 }
 
 function ParentRow({
@@ -60,12 +92,14 @@ function ParentRow({
   daysElapsed,
   daysInMonth,
   onEdit,
+  onOpenTransactions,
   hasChildren,
 }: {
   group: BudgetGroup;
   daysElapsed: number;
   daysInMonth: number;
   onEdit: () => void;
+  onOpenTransactions: (target: BudgetDrilldownTarget) => void;
   hasChildren: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
@@ -99,8 +133,23 @@ function ParentRow({
 
   const childrenSum = group.children.reduce((s, c) => s + c.amountCents, 0);
 
+  const openTransactions = () =>
+    onOpenTransactions({
+      categoryId: group.parentCategoryId,
+      includeChildren: true,
+      title: group.parentCategoryName,
+      totalCents: group.spentCents,
+    });
+
   return (
-    <div className="space-y-1 p-3">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={openTransactions}
+      onKeyDown={(e) => onRowKeyDown(e, openTransactions)}
+      aria-label={`Ver lançamentos de ${group.parentCategoryName}`}
+      className="hover:bg-accent/40 cursor-pointer space-y-1 p-3 text-left outline-hidden transition-colors"
+    >
       <div className="flex items-center gap-2">
         <span
           className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border"
@@ -129,24 +178,26 @@ function ParentRow({
           </span>
         )}
         {state === "warning" && <span className="text-pending text-xs font-medium">Atenção</span>}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className="hover:bg-accent rounded-md p-1 outline-hidden"
-            aria-label="Ações"
-          >
-            <MoreHorizontal className="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onEdit} disabled={isPending}>
-              <Pencil /> Editar valor
-            </DropdownMenuItem>
-            {group.parentRow && (
-              <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isPending}>
-                <Trash2 /> Excluir orçamento do pai
+        <span onClick={stop} onKeyDown={stopKey}>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="hover:bg-accent rounded-md p-1 outline-hidden"
+              aria-label="Ações"
+            >
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={onEdit} disabled={isPending}>
+                <Pencil /> Editar valor
               </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+              {group.parentRow && (
+                <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isPending}>
+                  <Trash2 /> Excluir orçamento do pai
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
       </div>
       <div className="bg-secondary h-2 w-full overflow-hidden rounded-full">
         <div
@@ -175,12 +226,14 @@ function ChildRow({
   daysElapsed,
   daysInMonth,
   onEdit,
+  onOpenTransactions,
   divider,
 }: {
   budget: BudgetRow;
   daysElapsed: number;
   daysInMonth: number;
   onEdit: () => void;
+  onOpenTransactions: (target: BudgetDrilldownTarget) => void;
   divider: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
@@ -209,8 +262,26 @@ function ChildRow({
     });
   }
 
+  const openTransactions = () =>
+    onOpenTransactions({
+      categoryId: budget.categoryId,
+      includeChildren: false,
+      title: budget.categoryName,
+      totalCents: budget.spentCents,
+    });
+
   return (
-    <div className={cn("space-y-1 px-3 py-2 pl-9", divider && "border-t")}>
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={openTransactions}
+      onKeyDown={(e) => onRowKeyDown(e, openTransactions)}
+      aria-label={`Ver lançamentos de ${budget.categoryName}`}
+      className={cn(
+        "hover:bg-accent/40 cursor-pointer space-y-1 px-3 py-2 pl-9 text-left outline-hidden transition-colors",
+        divider && "border-t",
+      )}
+    >
       <div className="flex items-center gap-2">
         <span className="text-muted-foreground text-xs">└─</span>
         <span
@@ -231,22 +302,24 @@ function ChildRow({
           </span>
         )}
         {state === "warning" && <span className="text-pending text-xs font-medium">Atenção</span>}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className="hover:bg-accent rounded-md p-1 outline-hidden"
-            aria-label="Ações"
-          >
-            <MoreHorizontal className="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onEdit} disabled={isPending}>
-              <Pencil /> Editar valor
-            </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isPending}>
-              <Trash2 /> Excluir
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <span onClick={stop} onKeyDown={stopKey}>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="hover:bg-accent rounded-md p-1 outline-hidden"
+              aria-label="Ações"
+            >
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={onEdit} disabled={isPending}>
+                <Pencil /> Editar valor
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isPending}>
+                <Trash2 /> Excluir
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
       </div>
       <div className="bg-secondary ml-9 h-1.5 w-[calc(100%-2.25rem)] overflow-hidden rounded-full">
         <div

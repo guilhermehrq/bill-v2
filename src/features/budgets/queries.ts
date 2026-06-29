@@ -268,7 +268,7 @@ export async function loadBudgetsOverview(
 // Returns the SQL fragment to use as the "when this transaction counts"
 // date inside a sub-query. Assumes aliases `t` for transactions and `ci`
 // for credit_card_invoices.
-function bucketExprInSubquery(mode: CreditCardReportMode) {
+export function bucketExprInSubquery(mode: CreditCardReportMode) {
   switch (mode) {
     case "installment_date":
       return sql`t.date`;
@@ -283,7 +283,7 @@ function bucketExprInSubquery(mode: CreditCardReportMode) {
   }
 }
 
-function lastDayOfMonth(month: string): string {
+export function lastDayOfMonth(month: string): string {
   const [y, m] = month.split("-").map(Number) as [number, number, number];
   const last = new Date(y, m, 0);
   return `${y}-${String(m).padStart(2, "0")}-${String(last.getDate()).padStart(2, "0")}`;

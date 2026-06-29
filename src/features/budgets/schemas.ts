@@ -13,6 +13,14 @@ export const copyBudgetsSchema = z.object({
 });
 export type CopyBudgetsInput = z.infer<typeof copyBudgetsSchema>;
 
+export const budgetCategoryTransactionsSchema = z.object({
+  categoryId: z.string().uuid(),
+  month: z.string().regex(/^\d{4}-\d{2}-01$/, "Mês inválido"),
+  // true when opening a parent/group row (aggregate its subcategories too).
+  includeChildren: z.boolean(),
+});
+export type BudgetCategoryTransactionsInput = z.infer<typeof budgetCategoryTransactionsSchema>;
+
 export const bulkUpsertBudgetsSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}-01$/, "Mês inválido"),
   entries: z
