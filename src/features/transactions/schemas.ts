@@ -68,6 +68,11 @@ export type CreateTransferInput = z.infer<typeof createTransferSchema>;
 
 export type CreateTransactionInput = CreateIncomeOrExpenseInput | CreateTransferInput;
 
+// Escopo de uma edição que atinge um grupo (parcelamento ou recorrência):
+// "only" = só esta; "future" = esta e as próximas; "all" = todas.
+export const updateScopeSchema = z.enum(["only", "future", "all"]);
+export type UpdateScope = z.infer<typeof updateScopeSchema>;
+
 export const updateTransactionSchema = z.object({
   description: z.string().trim().min(1).optional(),
   amountCents: z.number().int().positive().optional(),
@@ -82,8 +87,14 @@ export const updateTransactionSchema = z.object({
   isPaid: z.boolean().optional(),
   notes: z.string().trim().nullable().optional(),
   tags: z.array(z.string().trim().min(1)).optional(),
+  scope: updateScopeSchema.optional(),
 });
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>;
+
+// Escopo de exclusão. Parcelas usam "all" (remove o parcelamento inteiro).
+// Recorrências usam "only" | "previous" | "future" | "all".
+export const deleteScopeSchema = z.enum(["only", "all", "previous", "future"]);
+export type DeleteScope = z.infer<typeof deleteScopeSchema>;
 
 export const allocationItem = z.object({
   expenseTransactionId: z.string().uuid(),
