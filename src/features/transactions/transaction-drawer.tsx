@@ -44,6 +44,8 @@ import {
 } from "./actions";
 import { buildCategoryOptions } from "./category-options";
 import { useTransactionDrawer } from "./transaction-drawer-store";
+import { TransactionScopeDialog, type ScopeOption } from "./transaction-scope-dialog";
+import type { UpdateScope, UpdateTransactionInput } from "./schemas";
 import type { FormAccountOption, FormCategoryOption, TransactionTypeValue } from "./types";
 
 type Props = {
@@ -99,6 +101,11 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const [openInvoices, setOpenInvoices] = useState<InvoiceNavItem[]>([]);
 
+  // Grupo (parcelamento/recorrência) da transação em edição — define se pergunta o escopo.
+  const [groupKind, setGroupKind] = useState<"installment" | "recurring" | null>(null);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [pendingEditPayload, setPendingEditPayload] = useState<UpdateTransactionInput | null>(null);
+
   // Recorrência inline (apenas no modo criação, não em edição)
   const [repeatEnabled, setRepeatEnabled] = useState(false);
   const [repeatExpanded, setRepeatExpanded] = useState(false);
@@ -138,6 +145,7 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       setRepeatFrequency("monthly");
       setRepeatInterval(1);
       setRepeatEndDate("");
+      setGroupKind(null);
       setError(null);
       return;
     }
@@ -181,6 +189,7 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       setIsPaid(t.isPaid);
       setNotes(t.notes ?? "");
       setInvoiceId(t.invoiceId);
+      setGroupKind(t.groupKind);
     });
 
     return () => {
@@ -279,6 +288,19 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
     setError(null);
   }
 
+  function runEdit(payload: UpdateTransactionInput) {
+    if (!editingId) return;
+    startTransition(async () => {
+      const result = await updateTransactionAction(editingId, payload);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      toast.success("Transação atualizada");
+      close();
+    });
+  }
+
   function handleSubmit(opts?: { keepOpen?: boolean }) {
     setError(null);
 
@@ -329,31 +351,32 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
       }
     }
 
+    if (editingId) {
+      const isCardEdit = paymentTarget?.kind === "card";
+      const payload: UpdateTransactionInput = {
+        description: finalDescription,
+        amountCents,
+        date,
+        ...(type !== "transfer" ? { categories } : {}),
+        accountId: paymentTarget?.kind === "account" ? paymentTarget.id : null,
+        creditCardId: isCardEdit ? paymentTarget.id : null,
+        invoiceId: isCardEdit ? invoiceId : null,
+        isPaid,
+        notes: notes.trim() || null,
+      };
+      // Parcela/recorrência: pergunta o escopo antes de aplicar.
+      if (groupKind) {
+        setPendingEditPayload(payload);
+        setScopeOpen(true);
+        return;
+      }
+      runEdit(payload);
+      return;
+    }
+
     const keepOpen = opts?.keepOpen ?? false;
 
     startTransition(async () => {
-      if (editingId) {
-        const isCardEdit = paymentTarget?.kind === "card";
-        const result = await updateTransactionAction(editingId, {
-          description: finalDescription,
-          amountCents,
-          date,
-          categories,
-          accountId: paymentTarget?.kind === "account" ? paymentTarget.id : null,
-          creditCardId: isCardEdit ? paymentTarget.id : null,
-          invoiceId: isCardEdit ? invoiceId : null,
-          isPaid,
-          notes: notes.trim() || null,
-        });
-        if (!result.ok) {
-          setError(result.error);
-          return;
-        }
-        toast.success("Transação atualizada");
-        close();
-        return;
-      }
-
       if (type === "transfer") {
         const result = await createTransactionAction({
           type: "transfer",
@@ -432,393 +455,427 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
     });
   }
 
+  const editScopeOptions: ScopeOption<UpdateScope>[] =
+    groupKind === "installment"
+      ? [
+          { value: "only", label: "Somente esta parcela" },
+          { value: "future", label: "Esta e as próximas parcelas" },
+          { value: "all", label: "Todas as parcelas" },
+        ]
+      : [
+          { value: "only", label: "Somente esta ocorrência" },
+          { value: "future", label: "Esta e as próximas ocorrências" },
+          { value: "all", label: "Todas as ocorrências" },
+        ];
+
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && close()}>
-      <SheetContent side="right" className="w-full sm:max-w-md">
-        <SheetHeader>
-          <SheetTitle>{editingId ? "Editar transação" : "Nova transação"}</SheetTitle>
-          <SheetDescription>
-            {editingId ? "Ajuste os dados da transação." : "Registre uma movimentação financeira."}
-          </SheetDescription>
-        </SheetHeader>
+    <>
+      <Sheet open={open} onOpenChange={(o) => !o && close()}>
+        <SheetContent side="right" className="w-full sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>{editingId ? "Editar transação" : "Nova transação"}</SheetTitle>
+            <SheetDescription>
+              {editingId
+                ? "Ajuste os dados da transação."
+                : "Registre uma movimentação financeira."}
+            </SheetDescription>
+          </SheetHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
-          {!editingId && (
-            <div className="grid grid-cols-3 gap-1 rounded-md border p-1">
-              {(["expense", "income", "transfer"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setType(t)}
-                  className={cn(
-                    "rounded px-3 py-1.5 text-sm transition-colors",
-                    type === t
-                      ? t === "income"
-                        ? "bg-income text-income-foreground"
-                        : t === "expense"
-                          ? "bg-expense text-expense-foreground"
-                          : "bg-brand text-brand-foreground"
-                      : "text-muted-foreground hover:bg-accent",
-                  )}
-                >
-                  {t === "expense" ? "Despesa" : t === "income" ? "Receita" : "Transferência"}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
+            {!editingId && (
+              <div className="grid grid-cols-3 gap-1 rounded-md border p-1">
+                {(["expense", "income", "transfer"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setType(t)}
+                    className={cn(
+                      "rounded px-3 py-1.5 text-sm transition-colors",
+                      type === t
+                        ? t === "income"
+                          ? "bg-income text-income-foreground"
+                          : t === "expense"
+                            ? "bg-expense text-expense-foreground"
+                            : "bg-brand text-brand-foreground"
+                        : "text-muted-foreground hover:bg-accent",
+                    )}
+                  >
+                    {t === "expense" ? "Despesa" : t === "income" ? "Receita" : "Transferência"}
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
 
-          <div className="space-y-2">
-            <Label htmlFor="amount">Valor *</Label>
-            <MoneyInput
-              id="amount"
-              valueCents={amountCents}
-              onChange={setAmountCents}
-              className="text-2xl"
-              autoFocus
-            />
-          </div>
-
-          {type !== "transfer" && (
             <div className="space-y-2">
-              <Label htmlFor="description">Descrição *</Label>
-              <Input
-                id="description"
-                placeholder="Ex: Supermercado Extra"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
+              <Label htmlFor="amount">Valor *</Label>
+              <MoneyInput
+                id="amount"
+                valueCents={amountCents}
+                onChange={setAmountCents}
+                className="text-2xl"
+                autoFocus
               />
             </div>
-          )}
 
-          {type !== "transfer" && (
+            {type !== "transfer" && (
+              <div className="space-y-2">
+                <Label htmlFor="description">Descrição *</Label>
+                <Input
+                  id="description"
+                  placeholder="Ex: Supermercado Extra"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+            )}
+
+            {type !== "transfer" && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="category">Categoria</Label>
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground text-xs underline"
+                    onClick={() => {
+                      if (!splitMode) {
+                        setSplits([
+                          { id: crypto.randomUUID(), categoryId, amountCents },
+                          { id: crypto.randomUUID(), categoryId: null, amountCents: 0 },
+                        ]);
+                        setSplitMode(true);
+                      } else {
+                        setSplitMode(false);
+                        setCategoryId(splits[0]?.categoryId ?? null);
+                      }
+                    }}
+                  >
+                    {splitMode ? "Categoria única" : "Dividir em categorias"}
+                  </button>
+                </div>
+
+                {!splitMode ? (
+                  <SearchableSelect
+                    id="category"
+                    value={categoryId ?? "none"}
+                    onValueChange={(v) => setCategoryId(v === "none" || v === null ? null : v)}
+                    items={categoryOptions}
+                    placeholder="Sem categoria"
+                    searchPlaceholder="Buscar categoria…"
+                    emptyMessage="Nenhuma categoria encontrada"
+                  />
+                ) : (
+                  <SplitEditor
+                    splits={splits}
+                    setSplits={setSplits}
+                    totalCents={amountCents}
+                    categoryOptions={categoryOptions}
+                  />
+                )}
+              </div>
+            )}
+
+            {type === "transfer" ? (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="source">De (origem) *</Label>
+                  <SearchableSelect
+                    id="source"
+                    value={paymentTarget?.kind === "account" ? paymentTarget.id : null}
+                    onValueChange={(v) => setPaymentTarget(v ? { kind: "account", id: v } : null)}
+                    disabled={Boolean(editingId)}
+                    items={sourceAccountOptions}
+                    placeholder="Selecione a conta de origem"
+                    searchPlaceholder="Buscar conta…"
+                    emptyMessage="Nenhuma conta encontrada"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="destination">Para (destino) *</Label>
+                  <SearchableSelect
+                    id="destination"
+                    value={destAccountId}
+                    onValueChange={(v) => setDestAccountId(v)}
+                    disabled={Boolean(editingId)}
+                    items={destAccountOptions}
+                    placeholder="Selecione a conta de destino"
+                    searchPlaceholder="Buscar conta…"
+                    emptyMessage="Nenhuma conta encontrada"
+                  />
+                </div>
+                {editingId && (
+                  <p className="text-muted-foreground text-xs">
+                    As contas de uma transferência são imutáveis. Delete e crie uma nova se precisar
+                    trocar.
+                  </p>
+                )}
+              </>
+            ) : (
+              <div className="space-y-2">
+                <Label htmlFor="target">Conta/Cartão *</Label>
+                <SearchableSelect
+                  id="target"
+                  value={encodeTarget(paymentTarget) ?? null}
+                  onValueChange={(v) => setPaymentTarget(decodeTarget(v))}
+                  items={accountAndCardOptions}
+                  placeholder="Selecione conta ou cartão"
+                  searchPlaceholder="Buscar conta ou cartão…"
+                  emptyMessage="Nada encontrado"
+                />
+                {isCard && (
+                  <p className="text-muted-foreground text-xs">
+                    A transação entrará na fatura do mês correto automaticamente.
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="category">Categoria</Label>
+              <Label htmlFor="date">Data *</Label>
+              <Input id="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+
+            {isCard && (
+              <div className="space-y-2">
+                <Label htmlFor="invoice">Fatura</Label>
+                <SearchableSelect
+                  id="invoice"
+                  value={invoiceId ?? "auto"}
+                  onValueChange={(v) => setInvoiceId(v === "auto" || v === null ? null : v)}
+                  items={invoiceOptions}
+                  placeholder="Automática"
+                  searchPlaceholder="Buscar fatura…"
+                  emptyMessage="Nenhuma fatura encontrada"
+                />
+                <p className="text-muted-foreground text-xs">
+                  {editingId
+                    ? "Trocar a fatura move a transação para outro mês de cobrança."
+                    : "Em “Automática” o sistema escolhe a fatura pelo dia de fechamento."}
+                </p>
+              </div>
+            )}
+
+            {!editingId && isCard && type === "expense" && (
+              <div className="space-y-2">
+                <Label htmlFor="installments">Parcelamento</Label>
+                <Select
+                  value={String(installments)}
+                  onValueChange={(v) => setInstallments(Number(v))}
+                  items={[
+                    { value: "1", label: "À vista" },
+                    ...Array.from({ length: 23 }, (_, i) => i + 2).map((n) => ({
+                      value: String(n),
+                      label: `${n}x`,
+                    })),
+                  ]}
+                >
+                  <SelectTrigger id="installments">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-80">
+                    <SelectItem value="1">À vista</SelectItem>
+                    {Array.from({ length: 23 }, (_, i) => i + 2).map((n) => (
+                      <SelectItem key={n} value={String(n)}>
+                        {n}x
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {installments > 1 && (
+                  <InstallmentPreview
+                    installments={installments}
+                    amountCents={amountCents}
+                    startDate={date}
+                  />
+                )}
+              </div>
+            )}
+
+            {type !== "transfer" && !isCard && (
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="isPaid"
+                  checked={isPaid}
+                  onCheckedChange={(checked) => setIsPaid(checked === true)}
+                />
+                <Label htmlFor="isPaid" className="text-sm font-normal">
+                  Já foi paga
+                </Label>
+              </div>
+            )}
+
+            {editingId && type !== "transfer" && (
+              <ReimbursementSection
+                transactionId={editingId}
+                transactionType={type}
+                transactionAmountCents={amountCents}
+              />
+            )}
+
+            {!editingId && type !== "transfer" && (
+              <div className="rounded-md border">
                 <button
                   type="button"
-                  className="text-muted-foreground hover:text-foreground text-xs underline"
                   onClick={() => {
-                    if (!splitMode) {
-                      setSplits([
-                        { id: crypto.randomUUID(), categoryId, amountCents },
-                        { id: crypto.randomUUID(), categoryId: null, amountCents: 0 },
-                      ]);
-                      setSplitMode(true);
+                    if (!repeatEnabled) {
+                      setRepeatEnabled(true);
+                      setRepeatExpanded(true);
                     } else {
-                      setSplitMode(false);
-                      setCategoryId(splits[0]?.categoryId ?? null);
+                      setRepeatExpanded((v) => !v);
                     }
                   }}
+                  className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm"
+                  aria-expanded={repeatExpanded}
                 >
-                  {splitMode ? "Categoria única" : "Dividir em categorias"}
-                </button>
-              </div>
-
-              {!splitMode ? (
-                <SearchableSelect
-                  id="category"
-                  value={categoryId ?? "none"}
-                  onValueChange={(v) => setCategoryId(v === "none" || v === null ? null : v)}
-                  items={categoryOptions}
-                  placeholder="Sem categoria"
-                  searchPlaceholder="Buscar categoria…"
-                  emptyMessage="Nenhuma categoria encontrada"
-                />
-              ) : (
-                <SplitEditor
-                  splits={splits}
-                  setSplits={setSplits}
-                  totalCents={amountCents}
-                  categoryOptions={categoryOptions}
-                />
-              )}
-            </div>
-          )}
-
-          {type === "transfer" ? (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="source">De (origem) *</Label>
-                <SearchableSelect
-                  id="source"
-                  value={paymentTarget?.kind === "account" ? paymentTarget.id : null}
-                  onValueChange={(v) => setPaymentTarget(v ? { kind: "account", id: v } : null)}
-                  disabled={Boolean(editingId)}
-                  items={sourceAccountOptions}
-                  placeholder="Selecione a conta de origem"
-                  searchPlaceholder="Buscar conta…"
-                  emptyMessage="Nenhuma conta encontrada"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="destination">Para (destino) *</Label>
-                <SearchableSelect
-                  id="destination"
-                  value={destAccountId}
-                  onValueChange={(v) => setDestAccountId(v)}
-                  disabled={Boolean(editingId)}
-                  items={destAccountOptions}
-                  placeholder="Selecione a conta de destino"
-                  searchPlaceholder="Buscar conta…"
-                  emptyMessage="Nenhuma conta encontrada"
-                />
-              </div>
-              {editingId && (
-                <p className="text-muted-foreground text-xs">
-                  As contas de uma transferência são imutáveis. Delete e crie uma nova se precisar
-                  trocar.
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="space-y-2">
-              <Label htmlFor="target">Conta/Cartão *</Label>
-              <SearchableSelect
-                id="target"
-                value={encodeTarget(paymentTarget) ?? null}
-                onValueChange={(v) => setPaymentTarget(decodeTarget(v))}
-                items={accountAndCardOptions}
-                placeholder="Selecione conta ou cartão"
-                searchPlaceholder="Buscar conta ou cartão…"
-                emptyMessage="Nada encontrado"
-              />
-              {isCard && (
-                <p className="text-muted-foreground text-xs">
-                  A transação entrará na fatura do mês correto automaticamente.
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <Label htmlFor="date">Data *</Label>
-            <Input id="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </div>
-
-          {isCard && (
-            <div className="space-y-2">
-              <Label htmlFor="invoice">Fatura</Label>
-              <SearchableSelect
-                id="invoice"
-                value={invoiceId ?? "auto"}
-                onValueChange={(v) => setInvoiceId(v === "auto" || v === null ? null : v)}
-                items={invoiceOptions}
-                placeholder="Automática"
-                searchPlaceholder="Buscar fatura…"
-                emptyMessage="Nenhuma fatura encontrada"
-              />
-              <p className="text-muted-foreground text-xs">
-                {editingId
-                  ? "Trocar a fatura move a transação para outro mês de cobrança."
-                  : "Em “Automática” o sistema escolhe a fatura pelo dia de fechamento."}
-              </p>
-            </div>
-          )}
-
-          {!editingId && isCard && type === "expense" && (
-            <div className="space-y-2">
-              <Label htmlFor="installments">Parcelamento</Label>
-              <Select
-                value={String(installments)}
-                onValueChange={(v) => setInstallments(Number(v))}
-                items={[
-                  { value: "1", label: "À vista" },
-                  ...Array.from({ length: 23 }, (_, i) => i + 2).map((n) => ({
-                    value: String(n),
-                    label: `${n}x`,
-                  })),
-                ]}
-              >
-                <SelectTrigger id="installments">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="max-h-80">
-                  <SelectItem value="1">À vista</SelectItem>
-                  {Array.from({ length: 23 }, (_, i) => i + 2).map((n) => (
-                    <SelectItem key={n} value={String(n)}>
-                      {n}x
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {installments > 1 && (
-                <InstallmentPreview
-                  installments={installments}
-                  amountCents={amountCents}
-                  startDate={date}
-                />
-              )}
-            </div>
-          )}
-
-          {type !== "transfer" && !isCard && (
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="isPaid"
-                checked={isPaid}
-                onCheckedChange={(checked) => setIsPaid(checked === true)}
-              />
-              <Label htmlFor="isPaid" className="text-sm font-normal">
-                Já foi paga
-              </Label>
-            </div>
-          )}
-
-          {editingId && type !== "transfer" && (
-            <ReimbursementSection
-              transactionId={editingId}
-              transactionType={type}
-              transactionAmountCents={amountCents}
-            />
-          )}
-
-          {!editingId && type !== "transfer" && (
-            <div className="rounded-md border">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!repeatEnabled) {
-                    setRepeatEnabled(true);
-                    setRepeatExpanded(true);
-                  } else {
-                    setRepeatExpanded((v) => !v);
-                  }
-                }}
-                className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm"
-                aria-expanded={repeatExpanded}
-              >
-                <Repeat className="size-4" aria-hidden />
-                <span className="flex-1 font-medium">Repetir esta transação</span>
-                {repeatEnabled && (
-                  <span className="text-muted-foreground text-xs">
-                    {repeatFrequency === "daily"
-                      ? "diária"
-                      : repeatFrequency === "weekly"
-                        ? "semanal"
-                        : repeatFrequency === "monthly"
-                          ? "mensal"
-                          : "anual"}
-                    {repeatInterval > 1 && ` · a cada ${repeatInterval}`}
-                  </span>
-                )}
-                <ChevronDown
-                  className={cn("size-4 transition-transform", repeatExpanded && "rotate-180")}
-                  aria-hidden
-                />
-              </button>
-
-              {repeatExpanded && (
-                <div className="space-y-3 border-t p-3">
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id="repeat-enabled"
-                      checked={repeatEnabled}
-                      onCheckedChange={(v) => setRepeatEnabled(v === true)}
-                    />
-                    <Label htmlFor="repeat-enabled" className="text-sm font-normal">
-                      Gerar próximas ocorrências automaticamente
-                    </Label>
-                  </div>
-
+                  <Repeat className="size-4" aria-hidden />
+                  <span className="flex-1 font-medium">Repetir esta transação</span>
                   {repeatEnabled && (
-                    <>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-2">
-                          <Label htmlFor="repeat-frequency">Frequência</Label>
-                          <Select
-                            value={repeatFrequency}
-                            onValueChange={(v) => setRepeatFrequency(v as typeof repeatFrequency)}
-                            items={[
-                              { value: "daily", label: "Diária" },
-                              { value: "weekly", label: "Semanal" },
-                              { value: "monthly", label: "Mensal" },
-                              { value: "yearly", label: "Anual" },
-                            ]}
-                          >
-                            <SelectTrigger id="repeat-frequency">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="daily">Diária</SelectItem>
-                              <SelectItem value="weekly">Semanal</SelectItem>
-                              <SelectItem value="monthly">Mensal</SelectItem>
-                              <SelectItem value="yearly">Anual</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="repeat-interval">A cada</Label>
-                          <Input
-                            id="repeat-interval"
-                            type="number"
-                            min={1}
-                            max={24}
-                            value={repeatInterval}
-                            onChange={(e) =>
-                              setRepeatInterval(Math.max(1, Number(e.target.value) || 1))
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <Label htmlFor="repeat-end">Termina em (opcional)</Label>
-                        <Input
-                          id="repeat-end"
-                          type="date"
-                          value={repeatEndDate}
-                          onChange={(e) => setRepeatEndDate(e.target.value)}
-                        />
-                        <p className="text-muted-foreground text-xs">
-                          Em branco = repete indefinidamente. A primeira ocorrência será a transação
-                          que você está criando agora.
-                        </p>
-                      </div>
-                    </>
+                    <span className="text-muted-foreground text-xs">
+                      {repeatFrequency === "daily"
+                        ? "diária"
+                        : repeatFrequency === "weekly"
+                          ? "semanal"
+                          : repeatFrequency === "monthly"
+                            ? "mensal"
+                            : "anual"}
+                      {repeatInterval > 1 && ` · a cada ${repeatInterval}`}
+                    </span>
                   )}
-                </div>
-              )}
+                  <ChevronDown
+                    className={cn("size-4 transition-transform", repeatExpanded && "rotate-180")}
+                    aria-hidden
+                  />
+                </button>
+
+                {repeatExpanded && (
+                  <div className="space-y-3 border-t p-3">
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="repeat-enabled"
+                        checked={repeatEnabled}
+                        onCheckedChange={(v) => setRepeatEnabled(v === true)}
+                      />
+                      <Label htmlFor="repeat-enabled" className="text-sm font-normal">
+                        Gerar próximas ocorrências automaticamente
+                      </Label>
+                    </div>
+
+                    {repeatEnabled && (
+                      <>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-2">
+                            <Label htmlFor="repeat-frequency">Frequência</Label>
+                            <Select
+                              value={repeatFrequency}
+                              onValueChange={(v) => setRepeatFrequency(v as typeof repeatFrequency)}
+                              items={[
+                                { value: "daily", label: "Diária" },
+                                { value: "weekly", label: "Semanal" },
+                                { value: "monthly", label: "Mensal" },
+                                { value: "yearly", label: "Anual" },
+                              ]}
+                            >
+                              <SelectTrigger id="repeat-frequency">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="daily">Diária</SelectItem>
+                                <SelectItem value="weekly">Semanal</SelectItem>
+                                <SelectItem value="monthly">Mensal</SelectItem>
+                                <SelectItem value="yearly">Anual</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="space-y-2">
+                            <Label htmlFor="repeat-interval">A cada</Label>
+                            <Input
+                              id="repeat-interval"
+                              type="number"
+                              min={1}
+                              max={24}
+                              value={repeatInterval}
+                              onChange={(e) =>
+                                setRepeatInterval(Math.max(1, Number(e.target.value) || 1))
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <Label htmlFor="repeat-end">Termina em (opcional)</Label>
+                          <Input
+                            id="repeat-end"
+                            type="date"
+                            value={repeatEndDate}
+                            onChange={(e) => setRepeatEndDate(e.target.value)}
+                          />
+                          <p className="text-muted-foreground text-xs">
+                            Em branco = repete indefinidamente. A primeira ocorrência será a
+                            transação que você está criando agora.
+                          </p>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Label htmlFor="notes">Observações</Label>
+              <Textarea
+                id="notes"
+                placeholder="Detalhes adicionais"
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
             </div>
-          )}
-
-          <div className="space-y-2">
-            <Label htmlFor="notes">Observações</Label>
-            <Textarea
-              id="notes"
-              placeholder="Detalhes adicionais"
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
           </div>
-        </div>
 
-        <SheetFooter className="flex-row flex-wrap justify-end gap-2 border-t">
-          <Button type="button" variant="outline" onClick={close}>
-            Cancelar
-          </Button>
-          {!editingId && (
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => handleSubmit({ keepOpen: true })}
-              disabled={isPending}
-            >
-              {isPending ? "Salvando..." : "Salvar e criar outra"}
+          <SheetFooter className="flex-row flex-wrap justify-end gap-2 border-t">
+            <Button type="button" variant="outline" onClick={close}>
+              Cancelar
             </Button>
-          )}
-          <Button type="button" onClick={() => handleSubmit()} disabled={isPending}>
-            {isPending ? "Salvando..." : "Salvar"}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+            {!editingId && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => handleSubmit({ keepOpen: true })}
+                disabled={isPending}
+              >
+                {isPending ? "Salvando..." : "Salvar e criar outra"}
+              </Button>
+            )}
+            <Button type="button" onClick={() => handleSubmit()} disabled={isPending}>
+              {isPending ? "Salvando..." : "Salvar"}
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <TransactionScopeDialog
+        open={scopeOpen}
+        onOpenChange={setScopeOpen}
+        title={groupKind === "installment" ? "Editar parcelamento" : "Editar recorrência"}
+        description={
+          groupKind === "installment"
+            ? "Descrição, categoria, observações e tags são aplicadas às parcelas escolhidas. Valor e data de cada parcela permanecem."
+            : "As alterações são aplicadas às ocorrências escolhidas e à regra da recorrência (para as futuras)."
+        }
+        options={editScopeOptions}
+        confirmLabel="Salvar"
+        onConfirm={(scope) => {
+          if (pendingEditPayload) runEdit({ ...pendingEditPayload, scope });
+          setPendingEditPayload(null);
+        }}
+      />
+    </>
   );
 }
 

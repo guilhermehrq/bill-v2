@@ -66,6 +66,7 @@ export type TransactionListItem = {
   transferPairId: string | null;
   installmentNumber: number | null;
   installmentTotal: number | null;
+  recurrenceId: string | null;
   tags: string[];
   account: AccountRef | null;
   card: { id: string; name: string; color: string | null; icon: string | null } | null;
@@ -163,6 +164,7 @@ export async function searchTransactions(
       transferPairId: transactions.transferPairId,
       installmentNumber: transactions.installmentNumber,
       installmentTotal: transactions.installmentTotal,
+      recurrenceId: transactions.recurrenceId,
       tags: transactions.tags,
       accountId: accounts.id,
       accountName: accounts.name,
@@ -303,6 +305,7 @@ export async function searchTransactions(
       transferPairId: r.transferPairId,
       installmentNumber: r.installmentNumber,
       installmentTotal: r.installmentTotal,
+      recurrenceId: r.recurrenceId,
       tags: r.tags ?? [],
       account: r.accountId
         ? {
@@ -347,6 +350,7 @@ export async function getTransactionById(
       transferPairId: transactions.transferPairId,
       installmentNumber: transactions.installmentNumber,
       installmentTotal: transactions.installmentTotal,
+      recurrenceId: transactions.recurrenceId,
       tags: transactions.tags,
       accountId: accounts.id,
       accountName: accounts.name,
@@ -401,6 +405,7 @@ export async function getTransactionById(
     transferPairId: row.transferPairId,
     installmentNumber: row.installmentNumber,
     installmentTotal: row.installmentTotal,
+    recurrenceId: row.recurrenceId,
     tags: row.tags ?? [],
     account: row.accountId
       ? {

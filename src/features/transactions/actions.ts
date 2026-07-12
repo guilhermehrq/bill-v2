@@ -1,11 +1,12 @@
 "use server";
 
-import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import {
   creditCardInvoices,
   creditCards,
+  recurrences,
   reimbursementAllocations,
   transactions,
   transactionCategorySplits,
@@ -20,6 +21,7 @@ import {
   expenseReimbursementsInputSchema,
   type CreateTransactionInput,
   type UpdateTransactionInput,
+  type DeleteScope,
 } from "./schemas";
 import { buildInstallmentSplits, type SplitInput } from "./split-amounts";
 import { insertSplits, replaceSplits, primaryCategoryId } from "./category-splits";
@@ -46,6 +48,7 @@ function revalidate() {
   revalidatePath("/extrato");
   revalidatePath("/contas");
   revalidatePath("/categorias");
+  revalidatePath("/recorrencias");
 }
 
 export async function createTransactionAction(
@@ -205,6 +208,11 @@ export async function updateTransactionAction(
       type: transactions.type,
       pairId: transactions.transferPairId,
       amountCents: transactions.amountCents,
+      date: transactions.date,
+      installmentOfId: transactions.installmentOfId,
+      installmentNumber: transactions.installmentNumber,
+      installmentTotal: transactions.installmentTotal,
+      recurrenceId: transactions.recurrenceId,
     })
     .from(transactions)
     .where(and(eq(transactions.id, id), eq(transactions.userId, uid)))
@@ -212,8 +220,19 @@ export async function updateTransactionAction(
 
   if (!existing) return { ok: false, error: "Transação não encontrada" };
 
+  const scope = parsed.data.scope ?? "only";
+
+  const isInstallmentRow = (existing.installmentTotal ?? 0) > 1;
+
   const updates: Partial<typeof transactions.$inferInsert> = { updatedAt: new Date() };
-  if (parsed.data.description !== undefined) updates.description = parsed.data.description;
+  if (parsed.data.description !== undefined) {
+    // A descrição de parcelas é carregada sem o sufixo "(n/total)"; reconstrói o
+    // sufixo da própria parcela editada para manter a numeração consistente.
+    updates.description =
+      isInstallmentRow && existing.installmentNumber != null
+        ? `${stripInstallmentSuffix(parsed.data.description)} (${existing.installmentNumber}/${existing.installmentTotal})`
+        : parsed.data.description;
+  }
   if (parsed.data.amountCents !== undefined) updates.amountCents = parsed.data.amountCents;
   if (parsed.data.date !== undefined) updates.date = parsed.data.date;
   if (parsed.data.isPaid !== undefined) {
@@ -236,82 +255,14 @@ export async function updateTransactionAction(
     await db.transaction(async (tx) => {
       // Guard reimbursement invariants on edit: an existing allocation must never
       // exceed the (possibly reduced) reimbursement amount or category split.
-      const existingAllocs = await tx
-        .select({
-          reimbursementTransactionId: reimbursementAllocations.reimbursementTransactionId,
-          expenseTransactionId: reimbursementAllocations.expenseTransactionId,
-          categoryId: reimbursementAllocations.categoryId,
-          amountCents: reimbursementAllocations.amountCents,
-        })
-        .from(reimbursementAllocations)
-        .where(
-          and(
-            eq(reimbursementAllocations.userId, uid),
-            or(
-              eq(reimbursementAllocations.reimbursementTransactionId, id),
-              eq(reimbursementAllocations.expenseTransactionId, id),
-            ),
-          ),
-        );
-
-      if (existingAllocs.length > 0) {
-        const newAmount = parsed.data.amountCents ?? Number(existing.amountCents);
-
-        // As a reimbursement: the new amount must still cover its allocations.
-        const asReimbTotal = existingAllocs
-          .filter((a) => a.reimbursementTransactionId === id)
-          .reduce((s, a) => s + a.amountCents, 0);
-        if (asReimbTotal > 0 && newAmount < asReimbTotal) {
-          throw new Error(
-            "Esse valor é menor do que o já reembolsado em despesas vinculadas. Ajuste os vínculos primeiro.",
-          );
-        }
-
-        // As an expense: each category's new split must still cover allocations to it.
-        const asExpenseAllocs = existingAllocs.filter((a) => a.expenseTransactionId === id);
-        if (asExpenseAllocs.length > 0) {
-          const key = (c: string | null) => c ?? "__null__";
-          // Determine the new per-category split amounts this update will produce.
-          let newSplits: { categoryId: string | null; amountCents: number }[];
-          if (parsed.data.categories !== undefined) {
-            newSplits = parsed.data.categories;
-          } else {
-            const ex = await tx
-              .select({
-                categoryId: transactionCategorySplits.categoryId,
-                amountCents: transactionCategorySplits.amountCents,
-              })
-              .from(transactionCategorySplits)
-              .where(
-                and(
-                  eq(transactionCategorySplits.userId, uid),
-                  eq(transactionCategorySplits.transactionId, id),
-                ),
-              );
-            if (parsed.data.amountCents !== undefined && ex.length === 1) {
-              newSplits = [{ categoryId: ex[0]!.categoryId, amountCents: parsed.data.amountCents }];
-            } else {
-              newSplits = ex.map((s) => ({ categoryId: s.categoryId, amountCents: s.amountCents }));
-            }
-          }
-          const newByCat = new Map<string, number>();
-          for (const s of newSplits) newByCat.set(key(s.categoryId), s.amountCents);
-          const allocByCat = new Map<string, number>();
-          for (const a of asExpenseAllocs) {
-            allocByCat.set(
-              key(a.categoryId),
-              (allocByCat.get(key(a.categoryId)) ?? 0) + a.amountCents,
-            );
-          }
-          for (const [cat, allocated] of allocByCat) {
-            if ((newByCat.get(cat) ?? 0) < allocated) {
-              throw new Error(
-                "A alteração deixaria uma categoria com gasto menor do que o já reembolsado. Ajuste os reembolsos primeiro.",
-              );
-            }
-          }
-        }
-      }
+      await assertReimbursementInvariant(
+        tx,
+        uid,
+        id,
+        parsed.data.amountCents ?? Number(existing.amountCents),
+        parsed.data.categories ?? null,
+        parsed.data.amountCents !== undefined,
+      );
 
       if (existing.type === "transfer" && existing.pairId) {
         // For the edited row apply account change, for the mirror keep its account but sync the rest.
@@ -381,6 +332,16 @@ export async function updateTransactionAction(
           }
         }
       }
+
+      // Scope propagation to the rest of the group (installments or recurrence).
+      // Transfers are never part of a group, so they're excluded.
+      if (scope !== "only" && existing.type !== "transfer") {
+        if ((existing.installmentTotal ?? 0) > 1) {
+          await propagateToInstallments(tx, uid, id, existing, parsed.data, scope);
+        } else if (existing.recurrenceId) {
+          await propagateToRecurrence(tx, uid, id, existing, parsed.data, scope);
+        }
+      }
     });
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Falha ao atualizar transação" };
@@ -388,6 +349,278 @@ export async function updateTransactionAction(
 
   revalidate();
   return { ok: true, data: undefined };
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+type ExistingScopeRow = {
+  amountCents: number;
+  date: string;
+  installmentOfId: string | null;
+  installmentNumber: number | null;
+  installmentTotal: number | null;
+  recurrenceId: string | null;
+};
+
+// Garante que nenhuma alocação de reembolso fica descoberta após a edição:
+// o novo valor precisa cobrir o total reembolsado (lado reembolso) e cada
+// categoria precisa cobrir o alocado a ela (lado despesa).
+async function assertReimbursementInvariant(
+  tx: Tx,
+  uid: string,
+  rowId: string,
+  newAmountCents: number,
+  newCategories: SplitInput[] | null,
+  amountChanged: boolean,
+): Promise<void> {
+  const existingAllocs = await tx
+    .select({
+      reimbursementTransactionId: reimbursementAllocations.reimbursementTransactionId,
+      expenseTransactionId: reimbursementAllocations.expenseTransactionId,
+      categoryId: reimbursementAllocations.categoryId,
+      amountCents: reimbursementAllocations.amountCents,
+    })
+    .from(reimbursementAllocations)
+    .where(
+      and(
+        eq(reimbursementAllocations.userId, uid),
+        or(
+          eq(reimbursementAllocations.reimbursementTransactionId, rowId),
+          eq(reimbursementAllocations.expenseTransactionId, rowId),
+        ),
+      ),
+    );
+
+  if (existingAllocs.length === 0) return;
+
+  // As a reimbursement: the new amount must still cover its allocations.
+  const asReimbTotal = existingAllocs
+    .filter((a) => a.reimbursementTransactionId === rowId)
+    .reduce((s, a) => s + a.amountCents, 0);
+  if (asReimbTotal > 0 && newAmountCents < asReimbTotal) {
+    throw new Error(
+      "Esse valor é menor do que o já reembolsado em despesas vinculadas. Ajuste os vínculos primeiro.",
+    );
+  }
+
+  // As an expense: each category's new split must still cover allocations to it.
+  const asExpenseAllocs = existingAllocs.filter((a) => a.expenseTransactionId === rowId);
+  if (asExpenseAllocs.length > 0) {
+    const key = (c: string | null) => c ?? "__null__";
+    let newSplits: { categoryId: string | null; amountCents: number }[];
+    if (newCategories) {
+      newSplits = newCategories;
+    } else {
+      const ex = await tx
+        .select({
+          categoryId: transactionCategorySplits.categoryId,
+          amountCents: transactionCategorySplits.amountCents,
+        })
+        .from(transactionCategorySplits)
+        .where(
+          and(
+            eq(transactionCategorySplits.userId, uid),
+            eq(transactionCategorySplits.transactionId, rowId),
+          ),
+        );
+      if (amountChanged && ex.length === 1) {
+        newSplits = [{ categoryId: ex[0]!.categoryId, amountCents: newAmountCents }];
+      } else {
+        newSplits = ex.map((s) => ({ categoryId: s.categoryId, amountCents: s.amountCents }));
+      }
+    }
+    const newByCat = new Map<string, number>();
+    for (const s of newSplits) newByCat.set(key(s.categoryId), s.amountCents);
+    const allocByCat = new Map<string, number>();
+    for (const a of asExpenseAllocs) {
+      allocByCat.set(key(a.categoryId), (allocByCat.get(key(a.categoryId)) ?? 0) + a.amountCents);
+    }
+    for (const [cat, allocated] of allocByCat) {
+      if ((newByCat.get(cat) ?? 0) < allocated) {
+        throw new Error(
+          "A alteração deixaria uma categoria com gasto menor do que o já reembolsado. Ajuste os reembolsos primeiro.",
+        );
+      }
+    }
+  }
+}
+
+// Distribui um total inteiro entre categorias na proporção dos pesos (amountCents
+// das categorias editadas), somando exatamente ao total e descartando fatias nulas.
+// A última categoria absorve o resto para garantir soma exata.
+function splitAmountByCategories(totalCents: number, categories: SplitInput[]): SplitInput[] {
+  const weightSum = categories.reduce((s, c) => s + c.amountCents, 0);
+  if (weightSum <= 0 || totalCents <= 0) return [];
+  const out: SplitInput[] = [];
+  let allocated = 0;
+  for (let i = 0; i < categories.length; i++) {
+    const c = categories[i]!;
+    const amt =
+      i === categories.length - 1
+        ? totalCents - allocated
+        : Math.round((totalCents * c.amountCents) / weightSum);
+    allocated += amt;
+    out.push({ categoryId: c.categoryId, amountCents: amt });
+  }
+  return out.filter((s) => s.amountCents > 0);
+}
+
+// Propaga apenas a IDENTIDADE (descrição, observações, tags, categoria) para as
+// demais parcelas do grupo. Valor e data de cada parcela permanecem intactos.
+async function propagateToInstallments(
+  tx: Tx,
+  uid: string,
+  editedId: string,
+  existing: ExistingScopeRow,
+  data: UpdateTransactionInput,
+  scope: "future" | "all",
+): Promise<void> {
+  const firstId = existing.installmentOfId ?? editedId;
+
+  const clauses = [
+    eq(transactions.userId, uid),
+    or(eq(transactions.id, firstId), eq(transactions.installmentOfId, firstId))!,
+    ne(transactions.id, editedId),
+  ];
+  if (scope === "future" && existing.installmentNumber != null) {
+    clauses.push(gte(transactions.installmentNumber, existing.installmentNumber));
+  }
+
+  const siblings = await tx
+    .select({
+      id: transactions.id,
+      installmentNumber: transactions.installmentNumber,
+      installmentTotal: transactions.installmentTotal,
+      amountCents: transactions.amountCents,
+    })
+    .from(transactions)
+    .where(and(...clauses));
+
+  const base = data.description !== undefined ? stripInstallmentSuffix(data.description) : null;
+
+  for (const sib of siblings) {
+    const rowUpdates: Partial<typeof transactions.$inferInsert> = { updatedAt: new Date() };
+    if (base !== null && sib.installmentNumber != null && sib.installmentTotal != null) {
+      rowUpdates.description = `${base} (${sib.installmentNumber}/${sib.installmentTotal})`;
+    }
+    if (data.notes !== undefined) rowUpdates.notes = data.notes ?? null;
+    if (data.tags !== undefined) rowUpdates.tags = data.tags;
+
+    // Categoria (identidade): preserva o valor da parcela, redistribuindo por categoria.
+    if (data.categories !== undefined) {
+      const sibSplits = splitAmountByCategories(Number(sib.amountCents), data.categories);
+      if (sibSplits.length > 0) {
+        await assertReimbursementInvariant(
+          tx,
+          uid,
+          sib.id,
+          Number(sib.amountCents),
+          sibSplits,
+          false,
+        );
+        await replaceSplits(tx, uid, sib.id, sibSplits);
+        rowUpdates.categoryId = primaryCategoryId(sibSplits);
+      }
+    }
+
+    await tx
+      .update(transactions)
+      .set(rowUpdates)
+      .where(and(eq(transactions.id, sib.id), eq(transactions.userId, uid)));
+  }
+}
+
+// Propaga TUDO (descrição, valor, categoria, observações, tags, conta/cartão) para
+// as ocorrências no escopo e atualiza a regra de recorrência (para as futuras
+// gerações). A data de cada ocorrência permanece intacta.
+async function propagateToRecurrence(
+  tx: Tx,
+  uid: string,
+  editedId: string,
+  existing: ExistingScopeRow,
+  data: UpdateTransactionInput,
+  scope: "future" | "all",
+): Promise<void> {
+  const recId = existing.recurrenceId!;
+
+  const clauses = [
+    eq(transactions.userId, uid),
+    eq(transactions.recurrenceId, recId),
+    ne(transactions.id, editedId),
+  ];
+  if (scope === "future") {
+    clauses.push(gte(transactions.date, existing.date));
+  }
+
+  const siblings = await tx
+    .select({ id: transactions.id, amountCents: transactions.amountCents })
+    .from(transactions)
+    .where(and(...clauses));
+
+  for (const sib of siblings) {
+    const rowUpdates: Partial<typeof transactions.$inferInsert> = { updatedAt: new Date() };
+    if (data.description !== undefined) rowUpdates.description = data.description;
+    if (data.notes !== undefined) rowUpdates.notes = data.notes ?? null;
+    if (data.tags !== undefined) rowUpdates.tags = data.tags;
+    if (data.accountId !== undefined) rowUpdates.accountId = data.accountId ?? null;
+    if (data.creditCardId !== undefined) rowUpdates.creditCardId = data.creditCardId ?? null;
+
+    if (data.categories !== undefined) {
+      const newAmount = data.amountCents ?? Number(sib.amountCents);
+      const sibSplits = splitAmountByCategories(newAmount, data.categories);
+      await assertReimbursementInvariant(
+        tx,
+        uid,
+        sib.id,
+        newAmount,
+        sibSplits,
+        data.amountCents !== undefined,
+      );
+      if (data.amountCents !== undefined) rowUpdates.amountCents = data.amountCents;
+      await replaceSplits(tx, uid, sib.id, sibSplits);
+      rowUpdates.categoryId = primaryCategoryId(sibSplits);
+    } else if (data.amountCents !== undefined) {
+      await assertReimbursementInvariant(tx, uid, sib.id, data.amountCents, null, true);
+      rowUpdates.amountCents = data.amountCents;
+      const sibSplits = await tx
+        .select({ id: transactionCategorySplits.id })
+        .from(transactionCategorySplits)
+        .where(
+          and(
+            eq(transactionCategorySplits.userId, uid),
+            eq(transactionCategorySplits.transactionId, sib.id),
+          ),
+        );
+      if (sibSplits.length === 1) {
+        await tx
+          .update(transactionCategorySplits)
+          .set({ amountCents: data.amountCents, updatedAt: new Date() })
+          .where(
+            and(
+              eq(transactionCategorySplits.id, sibSplits[0]!.id),
+              eq(transactionCategorySplits.userId, uid),
+            ),
+          );
+      }
+    }
+
+    await tx
+      .update(transactions)
+      .set(rowUpdates)
+      .where(and(eq(transactions.id, sib.id), eq(transactions.userId, uid)));
+  }
+
+  // Atualiza a regra para que futuras gerações herdem os novos valores.
+  const ruleUpdates: Partial<typeof recurrences.$inferInsert> = { updatedAt: new Date() };
+  if (data.description !== undefined) ruleUpdates.description = data.description;
+  if (data.amountCents !== undefined) ruleUpdates.amountCents = data.amountCents;
+  if (data.categories !== undefined) ruleUpdates.categoryId = primaryCategoryId(data.categories);
+  if (data.accountId !== undefined) ruleUpdates.accountId = data.accountId ?? null;
+  if (data.creditCardId !== undefined) ruleUpdates.creditCardId = data.creditCardId ?? null;
+  await tx
+    .update(recurrences)
+    .set(ruleUpdates)
+    .where(and(eq(recurrences.id, recId), eq(recurrences.userId, uid)));
 }
 
 export async function loadTransactionForEditAction(
@@ -410,6 +643,9 @@ export async function loadTransactionForEditAction(
       invoiceId: transactions.invoiceId,
       transferPairId: transactions.transferPairId,
       transferDirection: transactions.transferDirection,
+      installmentNumber: transactions.installmentNumber,
+      installmentTotal: transactions.installmentTotal,
+      recurrenceId: transactions.recurrenceId,
     })
     .from(transactions)
     .where(and(eq(transactions.id, id), eq(transactions.userId, uid)))
@@ -444,11 +680,19 @@ export async function loadTransactionForEditAction(
     amountCents: Number(s.amountCents),
   }));
 
+  const isInstallment = (row.installmentTotal ?? 0) > 1;
+  const groupKind: "installment" | "recurring" | null = isInstallment
+    ? "installment"
+    : row.recurrenceId
+      ? "recurring"
+      : null;
+
   return {
     ok: true,
     data: {
       id: row.id,
-      description: row.description,
+      // Para parcelas a descrição é guardada com o sufixo "(n/total)"; mostramos a base.
+      description: isInstallment ? stripInstallmentSuffix(row.description) : row.description,
       amountCents: Number(row.amountCents),
       type: row.type,
       date: row.date,
@@ -460,8 +704,17 @@ export async function loadTransactionForEditAction(
       categories,
       transferDirection: row.transferDirection,
       transferPairAccountId: mirrorAccountId,
+      groupKind,
+      installmentNumber: row.installmentNumber,
+      installmentTotal: row.installmentTotal,
+      recurrenceId: row.recurrenceId,
     },
   };
+}
+
+// Remove o sufixo de parcela "(3/12)" do fim da descrição, se houver.
+function stripInstallmentSuffix(description: string): string {
+  return description.replace(/\s*\(\d+\/\d+\)\s*$/, "");
 }
 
 export type TransactionForEdit = {
@@ -478,6 +731,10 @@ export type TransactionForEdit = {
   categories: { categoryId: string | null; amountCents: number }[];
   transferDirection: "in" | "out" | null;
   transferPairAccountId: string | null;
+  groupKind: "installment" | "recurring" | null;
+  installmentNumber: number | null;
+  installmentTotal: number | null;
+  recurrenceId: string | null;
 };
 
 export async function togglePaidAction(id: string, isPaid: boolean): Promise<ActionResult> {
@@ -500,18 +757,84 @@ export async function togglePaidAction(id: string, isPaid: boolean): Promise<Act
   return { ok: true, data: undefined };
 }
 
-export async function deleteTransactionAction(id: string): Promise<ActionResult> {
+export async function deleteTransactionAction(
+  id: string,
+  scope?: DeleteScope,
+): Promise<ActionResult> {
   const uid = await requireUserId();
   if (typeof uid !== "string") return { ok: false, error: uid.error };
 
   const [existing] = await db
-    .select({ type: transactions.type, pairId: transactions.transferPairId })
+    .select({
+      type: transactions.type,
+      pairId: transactions.transferPairId,
+      date: transactions.date,
+      installmentOfId: transactions.installmentOfId,
+      installmentTotal: transactions.installmentTotal,
+      recurrenceId: transactions.recurrenceId,
+    })
     .from(transactions)
     .where(and(eq(transactions.id, id), eq(transactions.userId, uid)))
     .limit(1);
 
   if (!existing) return { ok: false, error: "Transação não encontrada" };
 
+  // Parcelamento: exclui o grupo inteiro (cascade limpa parcelas-filhas, splits e alocações).
+  if ((existing.installmentTotal ?? 0) > 1 && scope === "all") {
+    const firstId = existing.installmentOfId ?? id;
+    await db
+      .delete(transactions)
+      .where(
+        and(
+          eq(transactions.userId, uid),
+          or(eq(transactions.id, firstId), eq(transactions.installmentOfId, firstId)),
+        ),
+      );
+    revalidate();
+    return { ok: true, data: undefined };
+  }
+
+  // Recorrência: escopo previous / future / all.
+  if (existing.recurrenceId && scope && scope !== "only") {
+    const recId = existing.recurrenceId;
+    if (scope === "previous") {
+      await db
+        .delete(transactions)
+        .where(
+          and(
+            eq(transactions.userId, uid),
+            eq(transactions.recurrenceId, recId),
+            lt(transactions.date, existing.date),
+          ),
+        );
+    } else if (scope === "future") {
+      await db
+        .delete(transactions)
+        .where(
+          and(
+            eq(transactions.userId, uid),
+            eq(transactions.recurrenceId, recId),
+            gte(transactions.date, existing.date),
+          ),
+        );
+      // Para de gerar novas ocorrências.
+      await db
+        .update(recurrences)
+        .set({ active: false, updatedAt: new Date() })
+        .where(and(eq(recurrences.id, recId), eq(recurrences.userId, uid)));
+    } else if (scope === "all") {
+      await db
+        .delete(transactions)
+        .where(and(eq(transactions.userId, uid), eq(transactions.recurrenceId, recId)));
+      await db
+        .delete(recurrences)
+        .where(and(eq(recurrences.id, recId), eq(recurrences.userId, uid)));
+    }
+    revalidate();
+    return { ok: true, data: undefined };
+  }
+
+  // Padrão: linha única (+ par de transferência).
   const idsToDelete =
     existing.type === "transfer" && existing.pairId ? [id, existing.pairId] : [id];
 

@@ -11,7 +11,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { AccountIcon } from "@/components/ui/account-icon";
 import {
@@ -26,7 +26,9 @@ import { format } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { deleteTransactionAction, togglePaidAction } from "./actions";
 import type { TransactionListItem } from "./list-queries";
+import type { DeleteScope } from "./schemas";
 import { useTransactionDrawer } from "./transaction-drawer-store";
+import { TransactionScopeDialog, type ScopeOption } from "./transaction-scope-dialog";
 
 type Props = {
   transaction: TransactionListItem;
@@ -34,7 +36,11 @@ type Props = {
 
 export function TransactionRow({ transaction: t }: Props) {
   const [isPending, startTransition] = useTransition();
+  const [deleteScopeOpen, setDeleteScopeOpen] = useState(false);
   const openEdit = useTransactionDrawer((s) => s.openEdit);
+
+  const isInstallment = Boolean(t.installmentTotal && t.installmentTotal > 1);
+  const isRecurring = Boolean(t.recurrenceId);
 
   const isTransfer = t.type === "transfer";
   const isNegative = t.type === "expense" || (isTransfer && t.transferDirection === "out");
@@ -69,10 +75,9 @@ export function TransactionRow({ transaction: t }: Props) {
     });
   }
 
-  function handleDelete() {
-    if (!confirm(`Excluir "${t.description}"?`)) return;
+  function runDelete(scope?: DeleteScope) {
     startTransition(async () => {
-      const result = await deleteTransactionAction(t.id);
+      const result = await deleteTransactionAction(t.id, scope);
       if (result.ok) {
         toast.success("Transação excluída");
       } else {
@@ -81,64 +86,102 @@ export function TransactionRow({ transaction: t }: Props) {
     });
   }
 
+  function handleDelete() {
+    // Parcela: sempre exclui o parcelamento inteiro.
+    if (isInstallment) {
+      const baseDesc = t.description.replace(/\s*\(\d+\/\d+\)\s*$/, "");
+      if (!confirm(`Excluir todas as ${t.installmentTotal} parcelas de "${baseDesc}"?`)) return;
+      runDelete("all");
+      return;
+    }
+    // Recorrência: pergunta o escopo.
+    if (isRecurring) {
+      setDeleteScopeOpen(true);
+      return;
+    }
+    // Transação simples.
+    if (!confirm(`Excluir "${t.description}"?`)) return;
+    runDelete();
+  }
+
+  const deleteRecurrenceOptions: ScopeOption<DeleteScope>[] = [
+    { value: "only", label: "Somente esta ocorrência" },
+    { value: "previous", label: "Anteriores", description: "Ocorrências antes desta" },
+    { value: "future", label: "Esta e as futuras", description: "Também para de gerar novas" },
+    { value: "all", label: "Todas as ocorrências", description: "Remove a recorrência" },
+  ];
+
   return (
-    <div className={cn("hover:bg-accent/40 group flex items-center gap-3 px-3 py-2.5")}>
-      <button
-        type="button"
-        onClick={() => openEdit(t.id)}
-        className="flex flex-1 items-center gap-3 text-left outline-hidden"
-      >
-        {isTransfer ? <TransferGlyph t={t} /> : <CategoryGlyph t={t} />}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <p className="truncate text-sm font-medium">
-              {t.description}
-              {installmentSuffix && (
-                <span className="text-muted-foreground ml-1 text-xs font-normal">
-                  {installmentSuffix}
-                </span>
-              )}
-            </p>
-            <StatusIcon t={t} />
-          </div>
-          <p className="text-muted-foreground truncate text-xs">{describeMeta(t, sourceLabel)}</p>
-          {reimbursementLabel && (
-            <p className="text-income/80 truncate text-xs">{reimbursementLabel}</p>
-          )}
-        </div>
-        <p className={cn("tabular shrink-0 text-sm font-semibold", amountClass)}>{amountLabel}</p>
-      </button>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          className="hover:bg-accent rounded-md p-1 opacity-0 outline-hidden group-hover:opacity-100 data-[state=open]:opacity-100"
-          aria-label="Ações"
+    <>
+      <div className={cn("hover:bg-accent/40 group flex items-center gap-3 px-3 py-2.5")}>
+        <button
+          type="button"
+          onClick={() => openEdit(t.id)}
+          className="flex flex-1 items-center gap-3 text-left outline-hidden"
         >
-          <MoreHorizontal className="size-4" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onClick={() => openEdit(t.id)} disabled={isPending}>
-            <Pencil /> Editar
-          </DropdownMenuItem>
-          {!isTransfer && (
-            <DropdownMenuItem onClick={handleTogglePaid} disabled={isPending}>
-              {t.isPaid ? (
-                <>
-                  <Undo2 /> Marcar como previsto
-                </>
-              ) : (
-                <>
-                  <Check /> Marcar como pago
-                </>
-              )}
+          {isTransfer ? <TransferGlyph t={t} /> : <CategoryGlyph t={t} />}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <p className="truncate text-sm font-medium">
+                {t.description}
+                {installmentSuffix && (
+                  <span className="text-muted-foreground ml-1 text-xs font-normal">
+                    {installmentSuffix}
+                  </span>
+                )}
+              </p>
+              <StatusIcon t={t} />
+            </div>
+            <p className="text-muted-foreground truncate text-xs">{describeMeta(t, sourceLabel)}</p>
+            {reimbursementLabel && (
+              <p className="text-income/80 truncate text-xs">{reimbursementLabel}</p>
+            )}
+          </div>
+          <p className={cn("tabular shrink-0 text-sm font-semibold", amountClass)}>{amountLabel}</p>
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className="hover:bg-accent rounded-md p-1 opacity-0 outline-hidden group-hover:opacity-100 data-[state=open]:opacity-100"
+            aria-label="Ações"
+          >
+            <MoreHorizontal className="size-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => openEdit(t.id)} disabled={isPending}>
+              <Pencil /> Editar
             </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isPending}>
-            <Trash2 /> Excluir
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+            {!isTransfer && (
+              <DropdownMenuItem onClick={handleTogglePaid} disabled={isPending}>
+                {t.isPaid ? (
+                  <>
+                    <Undo2 /> Marcar como previsto
+                  </>
+                ) : (
+                  <>
+                    <Check /> Marcar como pago
+                  </>
+                )}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isPending}>
+              <Trash2 /> Excluir
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <TransactionScopeDialog
+        open={deleteScopeOpen}
+        onOpenChange={setDeleteScopeOpen}
+        title="Excluir recorrência"
+        description="Escolha quais ocorrências desta recorrência devem ser excluídas."
+        options={deleteRecurrenceOptions}
+        confirmLabel="Excluir"
+        confirmVariant="destructive"
+        onConfirm={(scope) => runDelete(scope)}
+      />
+    </>
   );
 }
 
