@@ -212,8 +212,6 @@ export function BudgetsView({
               key={g.parentCategoryId}
               group={g}
               month={overview.month}
-              daysElapsed={overview.daysElapsed}
-              daysInMonth={overview.daysInMonth}
               onEdit={() => setTreeOpen(true)}
             />
           ))}

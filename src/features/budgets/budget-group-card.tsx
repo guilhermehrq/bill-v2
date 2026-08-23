@@ -20,14 +20,12 @@ import type { BudgetGroup, BudgetRow } from "./queries";
 type Props = {
   group: BudgetGroup;
   month: string; // YYYY-MM-01
-  daysElapsed: number;
-  daysInMonth: number;
   onEdit: () => void;
 };
 
 type RowState = "safe" | "attention" | "warning" | "over";
 
-export function BudgetGroupCard({ group, month, daysElapsed, daysInMonth, onEdit }: Props) {
+export function BudgetGroupCard({ group, month, onEdit }: Props) {
   const hasChildren = group.children.length > 0;
   const [target, setTarget] = useState<BudgetDrilldownTarget | null>(null);
 
@@ -35,8 +33,6 @@ export function BudgetGroupCard({ group, month, daysElapsed, daysInMonth, onEdit
     <Card className="space-y-0 overflow-hidden p-0">
       <ParentRow
         group={group}
-        daysElapsed={daysElapsed}
-        daysInMonth={daysInMonth}
         onEdit={onEdit}
         onOpenTransactions={setTarget}
         hasChildren={hasChildren}
@@ -47,8 +43,6 @@ export function BudgetGroupCard({ group, month, daysElapsed, daysInMonth, onEdit
             <ChildRow
               key={child.id}
               budget={child}
-              daysElapsed={daysElapsed}
-              daysInMonth={daysInMonth}
               onEdit={onEdit}
               onOpenTransactions={setTarget}
               divider={i > 0}
@@ -89,15 +83,11 @@ function onRowKeyDown(e: React.KeyboardEvent, action: () => void) {
 
 function ParentRow({
   group,
-  daysElapsed,
-  daysInMonth,
   onEdit,
   onOpenTransactions,
   hasChildren,
 }: {
   group: BudgetGroup;
-  daysElapsed: number;
-  daysInMonth: number;
   onEdit: () => void;
   onOpenTransactions: (target: BudgetDrilldownTarget) => void;
   hasChildren: boolean;
@@ -111,12 +101,9 @@ function ParentRow({
   const pct = group.pctUsed;
   const remaining = Math.max(0, amount - spent);
   const overCents = Math.max(0, spent - amount);
-  const projected =
-    daysElapsed > 0 && daysElapsed < daysInMonth
-      ? Math.round((spent / daysElapsed) * daysInMonth)
-      : spent;
-  const willOverrun = projected > amount;
-  const projectedOver = Math.max(0, projected - amount);
+  const willOverrun = group.willOverrun;
+  const projected = group.projectedCents;
+  const projectedOver = group.projectedOverCents;
   const state: RowState =
     pct > 100 ? "over" : pct >= 90 ? "warning" : pct >= 70 ? "attention" : "safe";
   const barColor = barColorFor(state);
@@ -213,7 +200,7 @@ function ParentRow({
         {willOverrun && state !== "over" && (
           <span className="text-pending">
             {" "}
-            · ritmo projetado {format(projected)} (estouro de {format(projectedOver)})
+            · tende a fechar em {format(projected)} (estouro previsto de {format(projectedOver)})
           </span>
         )}
       </p>
@@ -223,15 +210,11 @@ function ParentRow({
 
 function ChildRow({
   budget,
-  daysElapsed,
-  daysInMonth,
   onEdit,
   onOpenTransactions,
   divider,
 }: {
   budget: BudgetRow;
-  daysElapsed: number;
-  daysInMonth: number;
   onEdit: () => void;
   onOpenTransactions: (target: BudgetDrilldownTarget) => void;
   divider: boolean;
@@ -243,12 +226,9 @@ function ChildRow({
   const pct = budget.pctUsed;
   const remaining = Math.max(0, budget.amountCents - budget.spentCents);
   const overCents = Math.max(0, budget.spentCents - budget.amountCents);
-  const projected =
-    daysElapsed > 0 && daysElapsed < daysInMonth
-      ? Math.round((budget.spentCents / daysElapsed) * daysInMonth)
-      : budget.spentCents;
-  const willOverrun = projected > budget.amountCents;
-  const projectedOver = Math.max(0, projected - budget.amountCents);
+  const willOverrun = budget.willOverrun;
+  const projected = budget.projectedCents;
+  const projectedOver = budget.projectedOverCents;
   const state: RowState =
     pct > 100 ? "over" : pct >= 90 ? "warning" : pct >= 70 ? "attention" : "safe";
   const barColor = barColorFor(state);
@@ -335,7 +315,7 @@ function ChildRow({
         {willOverrun && state !== "over" && (
           <span className="text-pending">
             {" "}
-            · ritmo projetado {format(projected)} (estouro de {format(projectedOver)})
+            · tende a fechar em {format(projected)} (estouro previsto de {format(projectedOver)})
           </span>
         )}
       </p>
