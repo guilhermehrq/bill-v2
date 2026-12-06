@@ -8,6 +8,8 @@ import { saveProposal } from "./proposals";
 import { classifyInvoiceRisk, riskLabel } from "./risk";
 import type { Operation, StoredOperation } from "./schemas";
 
+const MIN_MATCH_RATE = 0.5;
+
 export type AnalysisSummary = {
   appTotalCents: number;
   statementTotalCents: number;
@@ -96,6 +98,15 @@ export async function analyzeInvoicePdf(p: {
   }
 
   const match = matchStatement(statement.lines, txs);
+  // Quase nada casou: provavelmente é o PDF de outro cartão com o mesmo vencimento.
+  if (txs.length > 0 && match.matched.length / statement.lines.length < MIN_MATCH_RATE) {
+    return {
+      ok: false,
+      code: "wrong_invoice",
+      message:
+        "Quase nenhum lançamento do PDF confere com esta fatura. Confira se o PDF é deste cartão.",
+    };
+  }
   let proposed: { operations: Operation[]; notes: string[] };
   try {
     proposed = await proposeOperations({

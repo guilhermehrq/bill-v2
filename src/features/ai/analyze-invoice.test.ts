@@ -107,6 +107,21 @@ describe("analyzeInvoicePdf", () => {
     expect(await run()).toMatchObject({ ok: false, code: "wrong_invoice" });
   });
 
+  it("wrong_invoice quando quase nada do PDF casa com a fatura (outro cartão, mesmo vencimento)", async () => {
+    extract.mockResolvedValue(statement(5000, [line(2000), line(3000)]));
+    const r = await run();
+    expect(r).toMatchObject({ ok: false, code: "wrong_invoice" });
+    expect(propose).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("fatura vazia no app não é recusada por falta de casamento", async () => {
+    search.mockResolvedValue({ items: [], hasMore: false, total: 0 });
+    extract.mockResolvedValue(statement(5000, [line(2000), line(3000)]));
+    propose.mockResolvedValue({ operations: [], notes: [] });
+    expect((await run()).ok).toBe(true);
+  });
+
   it("invoice_not_found quando a fatura não é do cartão", async () => {
     listInvoices.mockResolvedValue([]);
     expect(await run()).toMatchObject({ ok: false, code: "invoice_not_found" });
