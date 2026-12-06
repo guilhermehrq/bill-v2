@@ -106,6 +106,17 @@ Quando criar o projeto Supabase:
 2. Copiar `DATABASE_URL` (pooled) e `DIRECT_URL` (direct) de **Project Settings → Database → Connection string**.
 3. Rodar `pnpm db:push` para aplicar a migration inicial (`supabase/migrations/0000_init_extensions.sql`).
 
+## Assistente de IA (Gemini)
+
+Na fatura do cartão, o botão **Conferir com o PDF** compara o PDF do banco com os lançamentos do app e propõe ajustes (apagar, alterar, criar). **A IA nunca executa nada**: você aprova linha a linha. Faturas pagas, parcialmente pagas ou atrasadas vêm desmarcadas e exigem um segundo aceite.
+
+- **Chave:** crie em <https://aistudio.google.com/apikey> e defina `GEMINI_API_KEY`.
+- **Variáveis:** `GEMINI_API_KEY`, `GEMINI_MODEL` (padrão `gemini-2.5-flash`; confirme o id vigente na documentação do Google), `GEMINI_BILLING_ENABLED`, `AI_DAILY_PDF_LIMIT` (padrão 20) e `AI_DAILY_CHAT_LIMIT` (padrão 100). Sem `GEMINI_API_KEY` o botão não aparece.
+- **Privacidade:** no plano gratuito da API, o Google pode usar os dados enviados. Faturas reais têm nome, endereço e compras. Ative o faturamento no projeto Google e só então defina `GEMINI_BILLING_ENABLED=true`; enquanto estiver desligado, o envio de PDF é bloqueado (use apenas dados de teste).
+- **Limites:** PDF de até 4 MB; cota diária por usuário (America/Sao_Paulo); propostas expiram em 24 h.
+- **Banco:** a feature usa as tabelas `ai_proposals` e `ai_usage` (migração `0013`, com RLS). Aplique com `pnpm db:migrate` antes de usar.
+- **Testes:** `pnpm vitest run src/features/ai src/app/api/ai` (o teste de aceite usa o caso real de dezembro/2026 com o Gemini simulado).
+
 ## Convenções do projeto
 
 Seguindo prompt §11:
