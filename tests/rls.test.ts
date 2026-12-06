@@ -72,9 +72,14 @@ describeIfReal("RLS — accounts isolation between tenants", () => {
 
   it("user B cannot read user A's ai_proposals", async () => {
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
-    const { error } = await ctx.userA.client
-      .from("ai_proposals")
-      .insert({ kind: "invoice_check", payload: {}, status: "pending", expires_at: expiresAt });
+    // Escrita é só do servidor: insere com service role, em nome do usuário A.
+    const { error } = await ctx.admin.from("ai_proposals").insert({
+      user_id: ctx.userA.id,
+      kind: "invoice_check",
+      payload: {},
+      status: "pending",
+      expires_at: expiresAt,
+    });
     expect(error).toBeNull();
 
     const { data: bSees } = await ctx.userB.client.from("ai_proposals").select("id");
