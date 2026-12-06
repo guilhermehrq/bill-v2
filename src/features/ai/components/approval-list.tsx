@@ -25,7 +25,8 @@ const GROUPS: { type: StoredOperation["type"]; title: string }[] = [
 
 function initialState(op: StoredOperation): RowState {
   return {
-    selected: op.risk === "normal" && op.type !== "create",
+    // Só "alterar" de fatura normal vem marcado; apagar exige escolha ativa.
+    selected: op.risk === "normal" && op.type === "update",
     confirmed: false,
     description: op.type === "create" ? op.fields.description : "",
     categoryId: op.type === "create" ? (op.fields.categoryId ?? "") : "",

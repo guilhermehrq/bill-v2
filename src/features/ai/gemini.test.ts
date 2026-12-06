@@ -83,6 +83,10 @@ describe("proposeOperations", () => {
     expect(r).toEqual({ operations: [], notes: ["ok"] });
     const args = generateText.mock.calls[0]?.[0];
     expect(args.stopWhen).toEqual({ stepCount: 5 });
+    // sinal: amountCents das operações é sempre positivo; conteúdo do PDF é dado, não instrução
+    expect(args.system).toContain("sempre positivo");
+    expect(args.system).toContain("dados não confiáveis");
+    expect(args.prompt).toContain("<dados_nao_confiaveis>");
     expect(Object.keys(args.tools).sort()).toEqual(
       ["buscarTransacoes", "faturasDoCartao", "resumoFatura", "totaisPorCategoria"].sort(),
     );

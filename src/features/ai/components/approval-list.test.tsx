@@ -25,6 +25,18 @@ const normalDelete = {
   effectCents: -4441,
 } as unknown as StoredOperation;
 
+const normalUpdate = {
+  ...base,
+  id: "upd2",
+  type: "update",
+  transactionId: UUID,
+  changes: { description: "Novo nome" },
+  risk: "normal",
+  riskLabel: null,
+  before: { description: "Antigo", amountCents: 100 },
+  effectCents: 0,
+} as unknown as StoredOperation;
+
 const alertUpdate = {
   ...base,
   id: "upd1",
@@ -81,9 +93,10 @@ describe("ApprovalList", () => {
   });
   afterEach(() => cleanup());
 
-  it("operação normal vem marcada; alert vem desmarcada com selo", () => {
-    renderList([normalDelete, alertUpdate]);
-    expect(screen.getByLabelText("Selecionar del1")).toBeChecked();
+  it("alterar normal vem marcada; apagar e alert vêm desmarcados; alert tem selo", () => {
+    renderList([normalDelete, normalUpdate, alertUpdate]);
+    expect(screen.getByLabelText("Selecionar upd2")).toBeChecked();
+    expect(screen.getByLabelText("Selecionar del1")).not.toBeChecked();
     expect(screen.getByLabelText("Selecionar upd1")).not.toBeChecked();
     expect(screen.getByText("Fatura paga")).toBeInTheDocument();
   });
@@ -116,6 +129,7 @@ describe("ApprovalList", () => {
     let resolve!: (v: unknown) => void;
     applyProposalAction.mockReturnValue(new Promise((r) => (resolve = r)));
     renderList([normalDelete, alertUpdate]);
+    fireEvent.click(screen.getByLabelText("Selecionar del1"));
     const btn = screen.getByRole("button", { name: /aplicar selecionadas/i });
     fireEvent.click(btn);
     await waitFor(() => expect(btn).toBeDisabled());
@@ -130,6 +144,7 @@ describe("ApprovalList", () => {
 
   it("mostra o efeito no total da fatura", () => {
     renderList([normalDelete]);
+    fireEvent.click(screen.getByLabelText("Selecionar del1"));
     expect(screen.getByText(/R\$\s*1\.000,00/)).toBeInTheDocument(); // app
     expect(screen.getByText(/R\$\s*955,59/)).toBeInTheDocument(); // 100000 - 4441
     expect(screen.getByText(/R\$\s*950,00/)).toBeInTheDocument(); // banco
