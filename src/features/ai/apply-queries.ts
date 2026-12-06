@@ -1,6 +1,12 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { creditCardInvoices, transactionCategorySplits, transactions } from "@/db/schema";
+import {
+  creditCardInvoices,
+  creditCards,
+  transactionCategorySplits,
+  transactions,
+} from "@/db/schema";
+import { deriveInvoiceStatus, type DerivedInvoiceStatus } from "@/features/cards/invoice-status";
 
 export type CurrentTransaction = {
   id: string;
@@ -84,4 +90,31 @@ export async function loadInvoiceCard(
     .where(and(eq(creditCardInvoices.id, invoiceId), eq(creditCardInvoices.userId, userId)))
     .limit(1);
   return row ?? null;
+}
+
+/** Situação atual da fatura (derivada), para revalidar o risco na hora de aplicar. */
+export async function loadInvoiceStatus(
+  userId: string,
+  invoiceId: string,
+): Promise<DerivedInvoiceStatus | null> {
+  const [row] = await db
+    .select({
+      paidCents: creditCardInvoices.paidCents,
+      totalCents: creditCardInvoices.totalCents,
+      referenceMonth: creditCardInvoices.referenceMonth,
+      closingDay: creditCards.closingDay,
+    })
+    .from(creditCardInvoices)
+    .innerJoin(creditCards, eq(creditCardInvoices.creditCardId, creditCards.id))
+    .where(and(eq(creditCardInvoices.id, invoiceId), eq(creditCardInvoices.userId, userId)))
+    .limit(1);
+  if (!row) return null;
+  return deriveInvoiceStatus(
+    {
+      paidCents: Number(row.paidCents),
+      totalCents: Number(row.totalCents),
+      referenceMonth: row.referenceMonth,
+    },
+    row.closingDay,
+  );
 }

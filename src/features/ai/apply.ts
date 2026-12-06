@@ -4,9 +4,21 @@ import {
   updateTransactionAction,
 } from "@/features/transactions/actions";
 import type { SplitInput } from "@/features/transactions/split-amounts";
-import { loadCurrentTransaction, loadInvoiceCard, type CurrentTransaction } from "./apply-queries";
+import {
+  loadCurrentTransaction,
+  loadInvoiceCard,
+  loadInvoiceStatus,
+  type CurrentTransaction,
+} from "./apply-queries";
+import { classifyInvoiceRisk } from "./risk";
 import { insertInstallmentRow } from "./installment-row";
-import { appliedOperationIds, isExpired, loadProposal, markOperationApplied } from "./proposals";
+import {
+  appliedOperationIds,
+  isExpired,
+  loadProposal,
+  releaseOperation,
+  reserveOperation,
+} from "./proposals";
 import type { StoredOperation } from "./schemas";
 import { rescaleSplits } from "./splits";
 
@@ -50,6 +62,20 @@ function unchanged(before: unknown, c: CurrentTransaction): boolean {
 
 const stripSuffix = (d: string) => d.replace(/\s*\(\d+\/\d+\)\s*$/, "").trim();
 
+/** Alguma das faturas envolvidas está paga/parcial/atrasada agora? */
+async function liveRisk(
+  userId: string,
+  invoiceIds: (string | null | undefined)[],
+): Promise<boolean> {
+  for (const id of new Set(invoiceIds.filter((x): x is string => !!x))) {
+    const status = await loadInvoiceStatus(userId, id);
+    if (status && classifyInvoiceRisk(status) === "alert") return true;
+  }
+  return false;
+}
+
+const RISK_MESSAGE = "A fatura está fechada/paga agora: confirmação necessária";
+
 async function applyOne(
   userId: string,
   op: StoredOperation,
@@ -60,6 +86,10 @@ async function applyOne(
     if (!cur) return { ok: false, error: "Lançamento não encontrado" };
     if (!unchanged(op.before, cur))
       return { ok: false, error: "O lançamento mudou desde a análise" };
+    const destination = op.type === "update" ? op.changes.invoiceId : undefined;
+    if (!sel.confirmRisk && (await liveRisk(userId, [cur.invoiceId, destination]))) {
+      return { ok: false, error: RISK_MESSAGE };
+    }
 
     if (op.type === "delete") {
       if (cur.installmentNumber === 1 && cur.childCount > 0) {
@@ -102,6 +132,9 @@ async function applyOne(
   if (!categoryId) return { ok: false, error: "Escolha a categoria" };
   const card = await loadInvoiceCard(userId, f.invoiceId);
   if (!card) return { ok: false, error: "Fatura de destino não encontrada" };
+  if (!sel.confirmRisk && (await liveRisk(userId, [f.invoiceId]))) {
+    return { ok: false, error: RISK_MESSAGE };
+  }
   const categories: SplitInput[] = [{ categoryId, amountCents: f.amountCents }];
 
   if (f.installmentTotal && f.installmentTotal > 1 && f.installmentNumber) {
@@ -181,6 +214,11 @@ export async function applyOperations(
       });
       continue;
     }
+    // Reserva atômica: duas requisições simultâneas não aplicam a mesma operação.
+    if (!(await reserveOperation(userId, proposalId, op.id))) {
+      results.push({ operationId: op.id, ok: false, error: "Já aplicada anteriormente" });
+      continue;
+    }
     let res: { ok: boolean; error?: string };
     try {
       res = await applyOne(userId, op, sel);
@@ -188,8 +226,9 @@ export async function applyOperations(
       res = { ok: false, error: e instanceof Error ? e.message : "Erro inesperado" };
     }
     if (res.ok) {
-      await markOperationApplied(userId, proposalId, op.id);
       applied.add(op.id);
+    } else {
+      await releaseOperation(userId, proposalId, op.id);
     }
     results.push({ operationId: op.id, ok: res.ok, ...(res.error ? { error: res.error } : {}) });
   }

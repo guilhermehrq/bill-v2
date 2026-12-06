@@ -63,3 +63,44 @@ export async function markOperationApplied(
     })
     .where(and(eq(aiProposals.id, id), eq(aiProposals.userId, userId)));
 }
+
+/**
+ * Reserva a operação de forma atômica: só uma requisição consegue (impede aplicar
+ * duas vezes em requisições simultâneas). Devolve false se já estava reservada.
+ */
+export async function reserveOperation(
+  userId: string,
+  id: string,
+  operationId: string,
+): Promise<boolean> {
+  const rows = await db
+    .update(aiProposals)
+    .set({
+      payload: sql`jsonb_set(${aiProposals.payload}, '{applied}', coalesce(${aiProposals.payload}->'applied', '[]'::jsonb) || to_jsonb(${operationId}::text))`,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(aiProposals.id, id),
+        eq(aiProposals.userId, userId),
+        sql`NOT jsonb_exists(coalesce(${aiProposals.payload}->'applied', '[]'::jsonb), ${operationId})`,
+      ),
+    )
+    .returning({ id: aiProposals.id });
+  return rows.length > 0;
+}
+
+/** Desfaz a reserva quando a aplicação falhou, para permitir nova tentativa. */
+export async function releaseOperation(
+  userId: string,
+  id: string,
+  operationId: string,
+): Promise<void> {
+  await db
+    .update(aiProposals)
+    .set({
+      payload: sql`jsonb_set(${aiProposals.payload}, '{applied}', coalesce((select jsonb_agg(e) from jsonb_array_elements(coalesce(${aiProposals.payload}->'applied', '[]'::jsonb)) e where e <> to_jsonb(${operationId}::text)), '[]'::jsonb))`,
+      updatedAt: sql`now()`,
+    })
+    .where(and(eq(aiProposals.id, id), eq(aiProposals.userId, userId)));
+}

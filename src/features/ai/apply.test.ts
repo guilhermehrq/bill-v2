@@ -9,7 +9,9 @@ const INV = "33333333-3333-4333-8333-333333333333";
 const T1 = "55555555-5555-4555-8555-555555555551";
 
 const loadProposal = vi.fn();
-const markApplied = vi.fn();
+const reserve = vi.fn();
+const release = vi.fn();
+const loadStatus = vi.fn();
 const loadCurrent = vi.fn();
 const loadInvoiceCard = vi.fn();
 const createAction = vi.fn();
@@ -19,7 +21,8 @@ const insertRow = vi.fn();
 
 vi.mock("./proposals", () => ({
   loadProposal: (...a: unknown[]) => loadProposal(...a),
-  markOperationApplied: (...a: unknown[]) => markApplied(...a),
+  reserveOperation: (...a: unknown[]) => reserve(...a),
+  releaseOperation: (...a: unknown[]) => release(...a),
   isExpired: (p: { expiresAt: Date; status: string }) =>
     p.status !== "pending" || p.expiresAt.getTime() <= Date.now(),
   appliedOperationIds: (p: { applied?: string[] }) => new Set(p.applied ?? []),
@@ -27,6 +30,7 @@ vi.mock("./proposals", () => ({
 vi.mock("./apply-queries", () => ({
   loadCurrentTransaction: (...a: unknown[]) => loadCurrent(...a),
   loadInvoiceCard: (...a: unknown[]) => loadInvoiceCard(...a),
+  loadInvoiceStatus: (...a: unknown[]) => loadStatus(...a),
 }));
 vi.mock("@/features/transactions/actions", () => ({
   createTransactionAction: (...a: unknown[]) => createAction(...a),
@@ -119,7 +123,9 @@ describe("applyOperations", () => {
   beforeEach(() => {
     for (const m of [
       loadProposal,
-      markApplied,
+      reserve,
+      release,
+      loadStatus,
       loadCurrent,
       loadInvoiceCard,
       createAction,
@@ -130,6 +136,8 @@ describe("applyOperations", () => {
       m.mockReset();
     loadCurrent.mockResolvedValue(current());
     loadInvoiceCard.mockResolvedValue({ creditCardId: "card1" });
+    reserve.mockResolvedValue(true);
+    loadStatus.mockResolvedValue("current");
     createAction.mockResolvedValue({ ok: true, data: { id: "new" } });
     updateAction.mockResolvedValue({ ok: true, data: undefined });
     deleteAction.mockResolvedValue({ ok: true, data: undefined });
@@ -263,12 +271,39 @@ describe("applyOperations", () => {
     const r = await applyOperations(U, "p1", [{ operationId: "o1", confirmRisk: false }]);
     expect(r.results[0]?.ok).toBe(false);
     expect(deleteAction).not.toHaveBeenCalled();
-    expect(markApplied).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
   });
 
-  it("marca como aplicada cada operação bem-sucedida", async () => {
+  it("reserva a operação antes de aplicar", async () => {
     proposal([del("o1")]);
     await applyOperations(U, "p1", [{ operationId: "o1", confirmRisk: false }]);
-    expect(markApplied).toHaveBeenCalledWith(U, "p1", "o1");
+    expect(reserve).toHaveBeenCalledWith(U, "p1", "o1");
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it("reserva negada (outra requisição aplicando) não chama nenhuma ação", async () => {
+    proposal([createOp({ categoryId: CAT })]);
+    reserve.mockResolvedValue(false);
+    const r = await applyOperations(U, "p1", [{ operationId: "o1", confirmRisk: false }]);
+    expect(r.results[0]?.ok).toBe(false);
+    expect(createAction).not.toHaveBeenCalled();
+  });
+
+  it("libera a reserva quando a aplicação falha", async () => {
+    proposal([del("o1")]);
+    deleteAction.mockResolvedValue({ ok: false, error: "x" });
+    await applyOperations(U, "p1", [{ operationId: "o1", confirmRisk: false }]);
+    expect(release).toHaveBeenCalledWith(U, "p1", "o1");
+  });
+
+  it("fatura que ficou paga depois da análise exige o aceite", async () => {
+    proposal([del("o1")]); // risk normal na proposta
+    loadStatus.mockResolvedValue("paid");
+    const r = await applyOperations(U, "p1", [{ operationId: "o1", confirmRisk: false }]);
+    expect(r.results[0]?.ok).toBe(false);
+    expect(deleteAction).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalled();
+    const r2 = await applyOperations(U, "p1", [{ operationId: "o1", confirmRisk: true }]);
+    expect(r2.results[0]?.ok).toBe(true);
   });
 });
