@@ -92,6 +92,13 @@
       "when": 1781992917394,
       "tag": "0012_busy_frightful_four",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796579129645,
+      "tag": "0013_wandering_shockwave",
+      "breakpoints": true
     }
   ]
 }

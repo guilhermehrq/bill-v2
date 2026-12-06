@@ -70,6 +70,17 @@ describeIfReal("RLS — accounts isolation between tenants", () => {
     expect(error).not.toBeNull();
   });
 
+  it("user B cannot read user A's ai_proposals", async () => {
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+    const { error } = await ctx.userA.client
+      .from("ai_proposals")
+      .insert({ kind: "invoice_check", payload: {}, status: "pending", expires_at: expiresAt });
+    expect(error).toBeNull();
+
+    const { data: bSees } = await ctx.userB.client.from("ai_proposals").select("id");
+    expect(bSees ?? []).toHaveLength(0);
+  });
+
   it("anon client sees nothing", async () => {
     const anon = createClient(supabaseUrl!, anonKey!, {
       auth: { persistSession: false },

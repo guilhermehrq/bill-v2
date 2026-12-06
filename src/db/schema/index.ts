@@ -1,6 +1,7 @@
 // Schema aggregate — exported for Drizzle client and drizzle-kit migration generation.
 export * from "./_auth";
 export * from "./_enums";
+export * from "./ai";
 export * from "./accounts";
 export * from "./budgets";
 export * from "./categories";
