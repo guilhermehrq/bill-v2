@@ -20,9 +20,11 @@ describe("migração 0013: tabelas de IA", () => {
 
     it(`${table}: política de leitura restrita ao dono`, () => {
       expect(sql).toMatch(
-        new RegExp(`CREATE POLICY "${table}_owner_select" ON "${table}"\s+FOR SELECT`),
+        new RegExp(
+          'CREATE POLICY "' + table + '_owner_select" ON "' + table + '"[ \\n]+FOR SELECT',
+        ),
       );
-      expect(sql).not.toMatch(new RegExp(`ON "${table}"\s+FOR ALL`));
+      expect(sql).not.toMatch(new RegExp('ON "' + table + '"[ \\n]+FOR ALL'));
     });
   }
 });
