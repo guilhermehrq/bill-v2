@@ -83,6 +83,7 @@ export async function searchTransactions(
   userId: string,
   filters: TransactionFilters,
   page = 0,
+  pageSize = PAGE_SIZE,
 ): Promise<{ items: TransactionListItem[]; hasMore: boolean; total: number }> {
   const clauses: SQL[] = [eq(transactions.userId, userId)];
 
@@ -180,8 +181,8 @@ export async function searchTransactions(
     .leftJoin(creditCards, eq(transactions.creditCardId, creditCards.id))
     .where(where)
     .orderBy(desc(transactions.date), desc(transactions.createdAt))
-    .limit(PAGE_SIZE)
-    .offset(page * PAGE_SIZE);
+    .limit(pageSize)
+    .offset(page * pageSize);
 
   // Fetch category splits for all transactions on this page.
   const txIds = rows.map((r) => r.id);
@@ -328,7 +329,7 @@ export async function searchTransactions(
 
   return {
     items,
-    hasMore: (page + 1) * PAGE_SIZE < count,
+    hasMore: (page + 1) * pageSize < count,
     total: count,
   };
 }

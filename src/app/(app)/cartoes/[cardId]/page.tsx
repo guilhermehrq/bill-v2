@@ -67,8 +67,17 @@ export default async function CardDetailPage({
   if (/^\d{4}-\d{2}$/.test(month)) month = `${month}-01`;
   const invoice = await getInvoiceByMonth(user.id, cardId, month);
 
+  // A fatura is a bounded set (one cycle), so load every transaction instead of
+  // the default 50-row page; `invoice.transactions` already holds the exact count.
   const invoiceTransactions = invoice
-    ? (await searchTransactions(user.id, { invoiceIds: [invoice.id] }, 0)).items
+    ? (
+        await searchTransactions(
+          user.id,
+          { invoiceIds: [invoice.id] },
+          0,
+          Math.max(invoice.transactions.length, 1),
+        )
+      ).items
     : [];
 
   return (
