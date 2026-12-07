@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
+import { getAiConfig } from "@/features/ai/config";
 import { CardOverview } from "@/features/cards/card-overview";
 import { InvoiceDetailView } from "@/features/cards/invoice-detail";
 import { getInvoiceByMonth, listInvoicesForCard } from "@/features/cards/invoice-queries";
 import { listCardsWithCurrentInvoice } from "@/features/cards/queries";
 import { searchTransactions } from "@/features/transactions/list-queries";
-import { listFormAccountOptions } from "@/features/transactions/queries";
+import { listFormAccountOptions, listFormCategoryOptions } from "@/features/transactions/queries";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata = { title: "Cartão · FinPessoal" };
@@ -80,6 +81,11 @@ export default async function CardDetailPage({
       ).items
     : [];
 
+  const aiConfig = getAiConfig();
+  const aiCategoryOptions = aiConfig.enabled
+    ? (await listFormCategoryOptions(user.id)).map((c) => ({ id: c.id, name: c.name }))
+    : [];
+
   return (
     <div className="py-4">
       <InvoiceDetailView
@@ -96,6 +102,9 @@ export default async function CardDetailPage({
         invoices={invoices}
         accounts={accounts}
         transactions={invoiceTransactions}
+        aiEnabled={aiConfig.enabled}
+        aiBillingEnabled={aiConfig.billingEnabled}
+        aiCategoryOptions={aiCategoryOptions}
       />
     </div>
   );

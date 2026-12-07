@@ -12,6 +12,7 @@ import { format } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import type { InvoiceDetail, InvoiceNavItem } from "./invoice-queries";
 import { INVOICE_STATUS_LABEL, type DerivedInvoiceStatus } from "./invoice-status";
+import { ConferirPdfDialog } from "@/features/ai/components/conferir-pdf-dialog";
 import { PayInvoiceDialog } from "./pay-invoice-dialog";
 
 type Props = {
@@ -28,6 +29,9 @@ type Props = {
   invoices: InvoiceNavItem[];
   accounts: Array<{ id: string; name: string }>;
   transactions: TransactionListItem[];
+  aiEnabled?: boolean;
+  aiBillingEnabled?: boolean;
+  aiCategoryOptions?: Array<{ id: string; name: string }>;
 };
 
 const STATUS_TONE: Record<DerivedInvoiceStatus, "default" | "income" | "expense" | "pending"> = {
@@ -45,6 +49,9 @@ export function InvoiceDetailView({
   invoices,
   accounts,
   transactions,
+  aiEnabled = false,
+  aiBillingEnabled = false,
+  aiCategoryOptions = [],
 }: Props) {
   const [payOpen, setPayOpen] = useState(false);
 
@@ -72,6 +79,15 @@ export function InvoiceDetailView({
           <h1 className="text-2xl font-semibold">{card.name}</h1>
           <p className="text-muted-foreground text-sm">Fatura de {monthLabel}</p>
         </div>
+        {invoice && (
+          <ConferirPdfDialog
+            cardId={card.id}
+            invoiceId={invoice.id}
+            aiEnabled={aiEnabled}
+            billingEnabled={aiBillingEnabled}
+            categoryOptions={aiCategoryOptions}
+          />
+        )}
         {canPay && <Button onClick={() => setPayOpen(true)}>Pagar fatura</Button>}
       </div>
 
