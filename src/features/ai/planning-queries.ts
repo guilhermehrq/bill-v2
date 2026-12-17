@@ -57,6 +57,8 @@ export async function loadGoal(userId: string, goalId: string): Promise<GoalStat
 
 export type RecurrenceState = {
   id: string;
+  frequency: string;
+  startDate: string;
   description: string;
   amountCents: number;
   endDate: string | null;
@@ -72,6 +74,8 @@ export async function loadRecurrence(
   const [row] = await db
     .select({
       id: recurrences.id,
+      frequency: recurrences.frequency,
+      startDate: recurrences.startDate,
       description: recurrences.description,
       amountCents: recurrences.amountCents,
       endDate: recurrences.endDate,

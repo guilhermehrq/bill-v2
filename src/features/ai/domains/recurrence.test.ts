@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProposalItem } from "./types";
 
 const U = "11111111-1111-4111-8111-111111111111";
@@ -68,6 +68,8 @@ const setActive = (active: boolean) => ({
 });
 const current = (over: object = {}) => ({
   id: REC,
+  frequency: "monthly",
+  startDate: "2026-01-10",
   description: "Netflix",
   amountCents: 5590,
   endDate: null,
@@ -79,6 +81,8 @@ const current = (over: object = {}) => ({
 const build = (ops: unknown[]) => recurrenceDomain.build(U, {}, ops as never);
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-15T15:00:00Z"));
   for (const m of [
     loadRec,
     ownedCards,
@@ -226,5 +230,49 @@ describe("recurrenceDomain.apply", () => {
     loadRec.mockResolvedValue(null);
     const r = await recurrenceDomain.apply(U, item(setActive(false), current()), false);
     expect(r).toEqual({ ok: false, error: "Recorrência não encontrada" });
+  });
+});
+
+afterEach(() => vi.useRealTimers());
+
+describe("recurrenceDomain.build: o que o cartão promete", () => {
+  it("startDate no passado é descartado (a action geraria tudo desde lá)", async () => {
+    const r = await build([create({ startDate: "2025-01-10" })]);
+    expect(r.items).toEqual([]);
+    expect(r.notes.join(" ")).toMatch(/passado|hoje/i);
+    expect((await build([create({ startDate: "2026-12-15" })])).items).toHaveLength(1);
+  });
+
+  it("endDate antes do startDate, dia do mês em recorrência não mensal e dia da semana em mensal são descartados", async () => {
+    expect((await build([create({ endDate: "2026-12-31" })])).items).toEqual([]);
+    expect((await build([create({ frequency: "weekly", dayOfMonth: 5 })])).items).toEqual([]);
+    expect((await build([create({ dayOfWeek: 2 })])).items).toEqual([]);
+  });
+
+  it("o cartão de create mostra data final, limite de ocorrências, dia do mês e intervalo", async () => {
+    const r = await build([
+      create({ endDate: "2027-12-10", maxOccurrences: 6, interval: 2, dayOfMonth: 5 }),
+    ]);
+    const line = r.items[0]?.lines.join(" ") ?? "";
+    expect(line).toMatch(/até 2027-12-10/);
+    expect(line).toMatch(/6 ocorrências/);
+    expect(line).toMatch(/dia 5/);
+    expect(line).toMatch(/a cada 2 meses/);
+  });
+
+  it("update: dia do mês em recorrência não mensal e data final antes do início são descartados", async () => {
+    loadRec.mockResolvedValue(current({ frequency: "weekly" }));
+    expect((await build([update({ dayOfMonth: 5 })])).items).toEqual([]);
+    loadRec.mockResolvedValue(current());
+    expect((await build([update({ endDate: "2025-12-31" })])).items).toEqual([]);
+    expect((await build([update({ endDate: "2027-12-31" })])).items).toHaveLength(1);
+  });
+
+  it("update e pausar avisam que o já gerado não muda; reativar avisa do preenchimento", async () => {
+    const upd = await build([update({ amountCents: 6990 })]);
+    expect(upd.items[0]?.lines.join(" ")).toMatch(/já gerados.*não mudam/i);
+    expect((await build([setActive(false)])).items[0]?.lines.join(" ")).toMatch(/já gerados/i);
+    loadRec.mockResolvedValue(current({ active: false }));
+    expect((await build([setActive(true)])).items[0]?.lines.join(" ")).toMatch(/período pausado/i);
   });
 });

@@ -94,7 +94,7 @@ describe("budgetDomain.build", () => {
 
   it("copy gera item com contagem e deixa claro que o que já existe fica", async () => {
     const r = await build([copyOp()]);
-    expect(r.items[0]?.lines.join(" ")).toMatch(/3 orçamentos.*12\/2026.*01\/2027/);
+    expect(r.items[0]?.lines.join(" ")).toMatch(/12\/2026.*01\/2027.*3 na origem/);
     expect(r.items[0]?.lines.join(" ")).toMatch(/já existem.*ficam/i);
   });
 
@@ -133,7 +133,7 @@ describe("budgetDomain.apply", () => {
     expect(ok.ok).toBe(true);
     expect(copy).toHaveBeenCalledWith({ fromMonth: "2026-12-01", toMonth: "2027-01-01" });
     copy.mockClear();
-    countBudgets.mockResolvedValue(5);
+    countBudgets.mockResolvedValue(2);
     const bad = await budgetDomain.apply(U, item(copyOp(), { fromCount: 3 }), false);
     expect(bad.ok).toBe(false);
     expect(copy).not.toHaveBeenCalled();
@@ -143,5 +143,16 @@ describe("budgetDomain.apply", () => {
     upsert.mockResolvedValue({ ok: false, error: "Dados inválidos" });
     const r = await budgetDomain.apply(U, item(set(), { amountCents: null }), false);
     expect(r).toEqual({ ok: false, error: "Dados inválidos" });
+  });
+
+  it("copy antes de set na mesma proposta: os sets vêm primeiro no cartão", async () => {
+    const r = await build([copyOp(), set()]);
+    expect(r.items.map((i) => i.title)).toEqual(["Definir orçamento", "Copiar orçamentos"]);
+  });
+
+  it("copy aceita origem que ganhou orçamentos (set da mesma proposta) mas não que perdeu", async () => {
+    countBudgets.mockResolvedValue(4);
+    const ok = await budgetDomain.apply(U, item(copyOp(), { fromCount: 3 }), false);
+    expect(ok.ok).toBe(true);
   });
 });

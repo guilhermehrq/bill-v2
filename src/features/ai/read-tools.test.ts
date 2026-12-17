@@ -24,6 +24,10 @@ vi.mock("@/features/budgets/queries", () => ({
   loadBudgetsOverview: (...a: unknown[]) => budgetsOverview(...a),
 }));
 const listRec = vi.fn();
+const listGoalsMock = vi.fn();
+vi.mock("@/features/goals/queries", () => ({
+  listGoals: (...a: unknown[]) => listGoalsMock(...a),
+}));
 vi.mock("@/features/recurrences/queries", () => ({
   listRecurrences: (...a: unknown[]) => listRec(...a),
 }));
@@ -224,6 +228,55 @@ describe("buildReadTools", () => {
           tipo: "expense",
           frequencia: "monthly",
           ativa: true,
+        },
+      ],
+    });
+  });
+
+  it("listarMetas expõe id, nome, progresso e se aceita aporte, com o userId da closure", async () => {
+    listGoalsMock.mockResolvedValue([
+      {
+        id: "g1",
+        name: "Viagem",
+        currentCents: 1000,
+        targetCents: 5000,
+        accountId: null,
+        accountName: null,
+        archived: false,
+        color: "#fff",
+        icon: "x",
+      },
+      {
+        id: "g2",
+        name: "Reserva",
+        currentCents: 0,
+        targetCents: 9000,
+        accountId: "a1",
+        accountName: "Conta",
+        archived: false,
+        color: null,
+        icon: null,
+      },
+    ]);
+    const out = await run(buildReadTools("dono"), "listarMetas", { userId: "invasor" });
+    expect(listGoalsMock).toHaveBeenCalledWith("dono");
+    expect(out).toEqual({
+      metas: [
+        {
+          id: "g1",
+          nome: "Viagem",
+          atualCents: 1000,
+          alvoCents: 5000,
+          vinculadaConta: false,
+          arquivada: false,
+        },
+        {
+          id: "g2",
+          nome: "Reserva",
+          atualCents: 0,
+          alvoCents: 9000,
+          vinculadaConta: true,
+          arquivada: false,
         },
       ],
     });

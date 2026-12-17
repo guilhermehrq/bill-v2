@@ -8,6 +8,7 @@ import { listFormCategoryOptions } from "@/features/transactions/queries";
 import { format } from "@/lib/money";
 import { ownedAccounts } from "../account-queries";
 import { loadRecurrence, ownedCards, type RecurrenceState } from "../planning-queries";
+import { todayInSaoPaulo } from "../today";
 import type { DomainHandler, ProposalItem } from "./types";
 
 const realDate = z
@@ -68,6 +69,14 @@ export const recurrenceOperationSchema = z.discriminatedUnion("type", [
 ]);
 export type RecurrenceOperation = z.infer<typeof recurrenceOperationSchema>;
 
+const UNIT: Record<string, string> = {
+  daily: "dias",
+  weekly: "semanas",
+  monthly: "meses",
+  yearly: "anos",
+};
+const WEEKDAYS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+
 const FREQUENCY: Record<string, string> = {
   daily: "diária",
   weekly: "semanal",
@@ -75,7 +84,7 @@ const FREQUENCY: Record<string, string> = {
   yearly: "anual",
 };
 
-type Before = Omit<RecurrenceState, "id">;
+type Before = Omit<RecurrenceState, "id" | "frequency" | "startDate">;
 const beforeOf = (r: RecurrenceState): Before => ({
   description: r.description,
   amountCents: r.amountCents,
@@ -137,6 +146,25 @@ export const recurrenceDomain: DomainHandler<RecurrenceOperation> = {
           skip(op, "escolha uma conta ou um cartão (não os dois)");
           continue;
         }
+        if (f.startDate < todayInSaoPaulo()) {
+          skip(
+            op,
+            "a data de início está no passado e o app geraria todos os lançamentos desde lá; use hoje ou uma data futura",
+          );
+          continue;
+        }
+        if (f.endDate && f.endDate < f.startDate) {
+          skip(op, "a data final é anterior à de início");
+          continue;
+        }
+        if (f.dayOfMonth !== undefined && f.frequency !== "monthly") {
+          skip(op, "dia do mês só vale para recorrência mensal");
+          continue;
+        }
+        if (f.dayOfWeek !== undefined && f.frequency !== "weekly") {
+          skip(op, "dia da semana só vale para recorrência semanal");
+          continue;
+        }
         const where = f.accountId ? accounts.get(f.accountId) : cards.get(f.creditCardId ?? "");
         if (!where) {
           skip(op, f.accountId ? "conta não encontrada" : "cartão não encontrado");
@@ -152,16 +180,20 @@ export const recurrenceDomain: DomainHandler<RecurrenceOperation> = {
           continue;
         }
         const every =
-          f.interval > 1
-            ? `a cada ${f.interval} (${FREQUENCY[f.frequency]})`
-            : FREQUENCY[f.frequency];
+          f.interval > 1 ? `a cada ${f.interval} ${UNIT[f.frequency]}` : FREQUENCY[f.frequency];
+        const extras = [
+          f.dayOfMonth !== undefined ? `dia ${f.dayOfMonth}` : null,
+          f.dayOfWeek !== undefined ? WEEKDAYS[f.dayOfWeek] : null,
+          f.endDate ? `até ${f.endDate}` : null,
+          f.maxOccurrences ? `${f.maxOccurrences} ocorrências` : null,
+        ].filter((x): x is string => x !== null);
         items.push({
           ...base,
           action: "create",
           title:
             f.type === "income" ? "Criar recorrência de receita" : "Criar recorrência de despesa",
           lines: [
-            `${f.description} · ${format(f.amountCents)} · ${every} · ${cat.name} · ${where} · desde ${f.startDate}`,
+            `${f.description} · ${format(f.amountCents)} · ${every} · ${cat.name} · ${where} · desde ${f.startDate}${extras.length ? ` · ${extras.join(" · ")}` : ""}`,
             "Ao aprovar, os lançamentos dos próximos 30 dias são gerados na hora.",
           ],
           op,
@@ -186,6 +218,9 @@ export const recurrenceDomain: DomainHandler<RecurrenceOperation> = {
           title: op.active ? "Reativar recorrência" : "Pausar recorrência",
           lines: [
             `${op.active ? "Reativar" : "Pausar"}: ${cur.description} · ${format(cur.amountCents)}`,
+            op.active
+              ? "Ao reativar, os lançamentos do período pausado que ainda não foram gerados passam a ser gerados."
+              : "Os lançamentos já gerados continuam na lista; só deixam de ser gerados novos.",
           ],
           op,
           before: beforeOf(cur),
@@ -193,6 +228,14 @@ export const recurrenceDomain: DomainHandler<RecurrenceOperation> = {
         continue;
       }
       const c = op.changes;
+      if (c.dayOfMonth !== undefined && cur.frequency !== "monthly") {
+        skip(op, "dia do mês só vale para recorrência mensal");
+        continue;
+      }
+      if (c.endDate && c.endDate < cur.startDate) {
+        skip(op, "a data final é anterior à de início");
+        continue;
+      }
       const parts: string[] = [];
       if (c.description !== undefined) parts.push(`descrição → ${c.description}`);
       if (c.amountCents !== undefined) {
@@ -205,7 +248,10 @@ export const recurrenceDomain: DomainHandler<RecurrenceOperation> = {
         ...base,
         action: "update",
         title: "Alterar recorrência",
-        lines: [`${cur.description}: ${parts.join(", ")}`],
+        lines: [
+          `${cur.description}: ${parts.join(", ")}`,
+          "Lançamentos já gerados não mudam; vale para os próximos.",
+        ],
         op,
         before: beforeOf(cur),
       });

@@ -83,6 +83,7 @@ vi.mock("@/features/recurrences/actions", () => ({
   updateRecurrenceAction: vi.fn(),
   setRecurrenceActiveAction: (...a: unknown[]) => setActive(...a),
 }));
+vi.mock("@/features/goals/queries", () => ({ listGoals: vi.fn() }));
 vi.mock("@/features/recurrences/queries", () => ({ listRecurrences: vi.fn() }));
 vi.mock("@/features/budgets/actions", () => ({
   upsertBudgetAction: (...a: unknown[]) => upsertBudget(...a),

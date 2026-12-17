@@ -88,13 +88,16 @@ export const budgetDomain: DomainHandler<BudgetOperation> = {
         action: "create",
         title: "Copiar orçamentos",
         lines: [
-          `Copiar ${fromCount} orçamentos de ${label(op.fromMonth)} para ${label(op.toMonth)} (os que já existem em ${label(op.toMonth)} ficam como estão)`,
+          `Copiar os orçamentos de ${label(op.fromMonth)} para ${label(op.toMonth)} (${fromCount} na origem; os que já existem em ${label(op.toMonth)} ficam como estão)`,
         ],
         op,
         before: { fromCount },
       });
     }
 
+    // Definições antes das cópias: a cópia não sobrescreve o que já foi definido no destino.
+    const isCopy = (i: ProposalItem) => (i.title === "Copiar orçamentos" ? 1 : 0);
+    items.sort((a, c) => isCopy(a) - isCopy(c));
     return { items, notes, footer: null };
   },
 
@@ -113,7 +116,8 @@ export const budgetDomain: DomainHandler<BudgetOperation> = {
       return r.ok ? { ok: true } : { ok: false, error: r.error };
     }
     const fromCount = await countBudgets(userId, op.fromMonth);
-    if (fromCount !== (item.before as { fromCount: number } | null)?.fromCount) {
+    // Pode ter ganhado orçamentos (set da mesma proposta); perder algum invalida o cartão.
+    if (fromCount < ((item.before as { fromCount: number } | null)?.fromCount ?? Infinity)) {
       return { ok: false, error: "Os orçamentos de origem mudaram desde a análise" };
     }
     const r = await copyBudgetsFromMonthAction({ fromMonth: op.fromMonth, toMonth: op.toMonth });
