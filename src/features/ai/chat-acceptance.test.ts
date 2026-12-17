@@ -61,6 +61,10 @@ vi.mock("./apply-queries", () => ({
   loadInvoiceCard: async () => ({ creditCardId: CARD }),
   loadInvoiceStatus: async () => "current",
 }));
+vi.mock("./account-queries", () => ({
+  loadAccountTransaction: vi.fn(),
+  ownedAccounts: vi.fn(),
+}));
 vi.mock("./installment-row", () => ({ insertInstallmentRow: vi.fn() }));
 vi.mock("./proposals", () => ({
   saveProposal: async (_u: string, _k: string, payload: ChatProposalPayload) => {
