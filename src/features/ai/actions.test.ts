@@ -16,6 +16,9 @@ vi.mock("./proposals", () => ({ rejectProposal: (...a: unknown[]) => rejectPropo
 
 import { applyChatProposalAction, applyProposalAction, rejectChatProposalAction } from "./actions";
 
+const PID = "99999999-9999-4999-8999-999999999999";
+const ITEM = { itemId: "a", confirmRisk: false };
+
 describe("applyProposalAction", () => {
   beforeEach(() => {
     for (const m of [getUser, applyOperations, revalidatePath, applyChat, rejectProposal])
@@ -55,14 +58,14 @@ describe("ações do chat", () => {
 
   it("applyChatProposalAction sem sessão devolve ok:false e não aplica", async () => {
     getUser.mockResolvedValue({ data: { user: null } });
-    expect((await applyChatProposalAction("p1", [])).ok).toBe(false);
+    expect((await applyChatProposalAction(PID, [])).ok).toBe(false);
     expect(applyChat).not.toHaveBeenCalled();
   });
 
   it("applyChatProposalAction usa o userId da sessão e revalida", async () => {
     getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
     applyChat.mockResolvedValue({ results: [{ itemId: "a", ok: true }] });
-    const r = await applyChatProposalAction("p1", [{ itemId: "a", confirmRisk: false }]);
+    const r = await applyChatProposalAction(PID, [ITEM]);
     expect(r).toEqual({ ok: true, results: [{ itemId: "a", ok: true }] });
     expect(applyChat.mock.calls[0]?.[0]).toBe("u1");
     expect(revalidatePath).toHaveBeenCalledWith("/cartoes");
@@ -72,7 +75,7 @@ describe("ações do chat", () => {
   it("applyChatProposalAction repassa o erro da proposta", async () => {
     getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
     applyChat.mockResolvedValue({ results: [], error: "Proposta expirada ou recusada" });
-    expect(await applyChatProposalAction("p1", [])).toEqual({
+    expect(await applyChatProposalAction(PID, [])).toEqual({
       ok: false,
       error: "Proposta expirada ou recusada",
     });
@@ -80,21 +83,40 @@ describe("ações do chat", () => {
 
   it("rejectChatProposalAction sem sessão não recusa nada", async () => {
     getUser.mockResolvedValue({ data: { user: null } });
-    expect((await rejectChatProposalAction("p1")).ok).toBe(false);
+    expect((await rejectChatProposalAction(PID)).ok).toBe(false);
     expect(rejectProposal).not.toHaveBeenCalled();
   });
 
   it("rejectChatProposalAction chama rejectProposal com o userId da sessão", async () => {
     getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
     rejectProposal.mockResolvedValue(true);
-    expect(await rejectChatProposalAction("p1")).toEqual({ ok: true });
-    expect(rejectProposal).toHaveBeenCalledWith("u1", "p1");
+    expect(await rejectChatProposalAction(PID)).toEqual({ ok: true });
+    expect(rejectProposal).toHaveBeenCalledWith("u1", PID);
   });
 
   it("rejectChatProposalAction avisa quando não havia proposta pendente", async () => {
     getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
     rejectProposal.mockResolvedValue(false);
-    const r = await rejectChatProposalAction("p1");
+    const r = await rejectChatProposalAction(PID);
     expect(r.ok).toBe(false);
+  });
+
+  it("applyChatProposalAction recusa proposalId que não é uuid sem tocar no banco", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+    expect((await applyChatProposalAction("p1", [ITEM])).ok).toBe(false);
+    expect(applyChat).not.toHaveBeenCalled();
+  });
+
+  it("applyChatProposalAction recusa seleção malformada", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+    const bad = [{ itemId: 5, confirmRisk: "sim" }] as never;
+    expect((await applyChatProposalAction(PID, bad)).ok).toBe(false);
+    expect(applyChat).not.toHaveBeenCalled();
+  });
+
+  it("rejectChatProposalAction recusa proposalId que não é uuid", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+    expect((await rejectChatProposalAction("p1")).ok).toBe(false);
+    expect(rejectProposal).not.toHaveBeenCalled();
   });
 });

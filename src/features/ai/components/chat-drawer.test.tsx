@@ -120,7 +120,7 @@ describe("ChatDrawer", () => {
     renderDrawer();
     open();
     expect(await screen.findByText("Ajustes na fatura")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Aprovar (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aprovar (0)" })).toBeInTheDocument();
   });
 
   it("decidir no cartão devolve uma mensagem de decisão ao chat", async () => {

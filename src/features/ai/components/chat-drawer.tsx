@@ -17,7 +17,8 @@ import type { FormCardOption } from "@/features/cards/queries";
 import { ApprovalList } from "./approval-list";
 import { AttachPdf, type PdfAnalysis } from "./attach-pdf";
 import { ChatMessages } from "./chat-messages";
-import type { Decision } from "./proposal-card";
+import { trimHistory } from "./chat-history";
+import type { Decision, Settled } from "./proposal-card";
 
 const MAX_CHARS = 4000;
 
@@ -54,7 +55,13 @@ type Props = {
   categoryOptions: { id: string; name: string }[];
 };
 
-const transport = new DefaultChatTransport({ api: "/api/ai/chat" });
+// A rota aceita no máximo 30 mensagens: manda só o fim da conversa.
+const transport = new DefaultChatTransport({
+  api: "/api/ai/chat",
+  prepareSendMessagesRequest: ({ id, messages, trigger, messageId, body }) => ({
+    body: { ...body, id, trigger, messageId, messages: trimHistory(messages) },
+  }),
+});
 
 export function ChatDrawer({ aiEnabled, billingEnabled, cards, categoryOptions }: Props) {
   const router = useRouter();
@@ -63,6 +70,7 @@ export function ChatDrawer({ aiEnabled, billingEnabled, cards, categoryOptions }
   const [text, setText] = useState("");
   const [showAttach, setShowAttach] = useState(false);
   const [pdfResults, setPdfResults] = useState<PdfAnalysis[]>([]);
+  const [settled, setSettled] = useState<Record<string, Settled>>({});
 
   if (!aiEnabled) return null;
 
@@ -106,7 +114,13 @@ export function ChatDrawer({ aiEnabled, billingEnabled, cards, categoryOptions }
                 </AlertDescription>
               </Alert>
             )}
-            <ChatMessages messages={messages} status={status} onDecision={onDecision} />
+            <ChatMessages
+              messages={messages}
+              status={status}
+              onDecision={onDecision}
+              settled={settled}
+              onSettled={(id, s) => setSettled((prev) => ({ ...prev, [id]: s }))}
+            />
             {pdfResults.map((r) => (
               <div key={r.proposalId} className="space-y-2">
                 <p className="text-sm font-medium">Conferência do PDF</p>

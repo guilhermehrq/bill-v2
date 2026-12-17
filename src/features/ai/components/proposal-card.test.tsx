@@ -11,10 +11,14 @@ vi.mock("../actions", () => ({
 
 import { ProposalCard } from "./proposal-card";
 
-const item = (id: string, risk: "normal" | "alert" = "normal") => ({
+const item = (
+  id: string,
+  risk: "normal" | "alert" = "normal",
+  action: "update" | "delete" = "update",
+) => ({
   id,
   domain: "invoice" as const,
-  action: "update" as const,
+  action,
   title: `Alterar ${id}`,
   lines: [`Mercado ${id} R$ 10,00 → R$ 15,00`],
   reason: "valor errado",
@@ -149,6 +153,63 @@ describe("ProposalCard", () => {
       expect(screen.getByText("Proposta expirada ou recusada")).toBeInTheDocument(),
     );
     expect(screen.queryByText("Aplicado")).not.toBeInTheDocument();
+    expect(onDecision).not.toHaveBeenCalled();
+  });
+
+  it("apagar começa desmarcado mesmo sendo normal", () => {
+    renderCard(proposal([item("d1", "normal", "delete"), item("n1")]));
+    expect(screen.getByLabelText("Selecionar d1")).not.toBeChecked();
+    expect(screen.getByLabelText("Selecionar n1")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Aprovar (1)" })).toBeEnabled();
+  });
+
+  it("decisão já tomada (guardada fora do cartão) volta somente leitura ao remontar", () => {
+    render(
+      <ProposalCard
+        proposalId="p1"
+        proposal={proposal()}
+        settled={{ kind: "approved", results: [{ itemId: "n1", ok: true }] }}
+        onDecision={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Aprovar/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recusar" })).not.toBeInTheDocument();
+    expect(screen.getByText("Aplicado")).toBeInTheDocument();
+  });
+
+  it("recusa guardada também volta somente leitura", () => {
+    render(
+      <ProposalCard
+        proposalId="p1"
+        proposal={proposal()}
+        settled={{ kind: "rejected" }}
+        onDecision={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Recusada")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recusar" })).not.toBeInTheDocument();
+  });
+
+  it("ao decidir avisa quem guarda o estado", async () => {
+    const onSettled = vi.fn();
+    render(
+      <ProposalCard
+        proposalId="p1"
+        proposal={proposal()}
+        onSettled={onSettled}
+        onDecision={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Recusar" }));
+    await waitFor(() => expect(onSettled).toHaveBeenCalledWith({ kind: "rejected" }));
+  });
+
+  it("falha de rede na ação mostra erro e destrava os botões", async () => {
+    applyChatProposalAction.mockRejectedValue(new Error("network"));
+    const onDecision = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Aprovar (1)" }));
+    await waitFor(() => expect(screen.getByText(/Não foi possível concluir/)).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Aprovar (1)" })).toBeEnabled();
     expect(onDecision).not.toHaveBeenCalled();
   });
 });

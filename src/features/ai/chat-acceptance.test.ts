@@ -94,7 +94,7 @@ vi.mock("./proposals", () => ({
 vi.mock("@/features/cards/queries", () => ({ listFormCardOptions: vi.fn() }));
 vi.mock("@/features/transactions/queries", () => ({
   listFormAccountOptions: vi.fn(),
-  listFormCategoryOptions: vi.fn(),
+  listFormCategoryOptions: async () => [],
 }));
 vi.mock("@/features/budgets/queries", () => ({ loadBudgetsOverview: vi.fn() }));
 vi.mock("@/features/settings/queries", () => ({ getUserSettings: vi.fn() }));
@@ -150,7 +150,7 @@ describe("aceite do chat", () => {
       proposal: ChatProposalPayload;
     };
     expect(out.ok).toBe(true);
-    expect(out.proposal.items.map((i) => i.id)).toEqual(["ok"]);
+    expect(out.proposal.items.map((i) => i.id)).toEqual(["item-1"]);
     expect(out.proposal.notes.join(" ")).toContain("alheio");
     expect(store.payload?.items).toHaveLength(1);
     for (const m of [createAction, updateAction, deleteAction]) expect(m).not.toHaveBeenCalled();
@@ -158,10 +158,10 @@ describe("aceite do chat", () => {
 
   it("aprovar aplica só o item escolhido, uma única vez", async () => {
     await run("propor_fatura", proposeInput);
-    const sel = [{ itemId: "ok", confirmRisk: false }];
+    const sel = [{ itemId: "item-1", confirmRisk: false }];
     const first = await applyChatProposal(U, "p1", sel);
     const second = await applyChatProposal(U, "p1", sel);
-    expect(first.results).toEqual([{ itemId: "ok", ok: true }]);
+    expect(first.results).toEqual([{ itemId: "item-1", ok: true }]);
     expect(second.results[0]).toMatchObject({ ok: false, error: "Já aplicada anteriormente" });
     expect(deleteAction).toHaveBeenCalledTimes(1);
     expect(deleteAction).toHaveBeenCalledWith(TX_OK);
@@ -170,7 +170,7 @@ describe("aceite do chat", () => {
   it("recusar impede aplicar depois", async () => {
     await run("propor_fatura", proposeInput);
     expect(await rejectProposal(U, "p1")).toBe(true);
-    const r = await applyChatProposal(U, "p1", [{ itemId: "ok", confirmRisk: false }]);
+    const r = await applyChatProposal(U, "p1", [{ itemId: "item-1", confirmRisk: false }]);
     expect(r).toEqual({ results: [], error: "Proposta expirada ou recusada" });
     expect(deleteAction).not.toHaveBeenCalled();
   });

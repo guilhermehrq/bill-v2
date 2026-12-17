@@ -2,7 +2,7 @@
 
 import type { UIMessage } from "ai";
 import type { ChatProposalPayload } from "../domains/types";
-import { ProposalCard, type Decision } from "./proposal-card";
+import { ProposalCard, type Decision, type Settled } from "./proposal-card";
 
 type ProposeOutput =
   | { ok: true; proposalId: string; proposal: ChatProposalPayload }
@@ -15,12 +15,28 @@ const FAIL_TEXT = "Não consegui concluir. Tente reformular o pedido.";
 const isProposeTool = (p: Part) => p.type.startsWith("tool-propor_");
 const isTool = (p: Part) => p.type.startsWith("tool-");
 
-function ToolPart({ part, onDecision }: { part: Part; onDecision: (d: Decision) => void }) {
+type SettledProps = {
+  settled: Record<string, Settled>;
+  onSettled: (proposalId: string, s: Settled) => void;
+};
+
+function ToolPart({
+  part,
+  onDecision,
+  settled,
+  onSettled,
+}: { part: Part; onDecision: (d: Decision) => void } & SettledProps) {
   if (isProposeTool(part) && part.state === "output-available") {
     const out = part.output as ProposeOutput;
     if (out.ok) {
       return (
-        <ProposalCard proposalId={out.proposalId} proposal={out.proposal} onDecision={onDecision} />
+        <ProposalCard
+          proposalId={out.proposalId}
+          proposal={out.proposal}
+          onDecision={onDecision}
+          settled={settled[out.proposalId]}
+          onSettled={(s) => onSettled(out.proposalId, s)}
+        />
       );
     }
     return <p className="text-muted-foreground text-xs">Não foi possível propor: {out.message}</p>;
@@ -39,9 +55,9 @@ type Props = {
   messages: UIMessage[];
   status: string;
   onDecision: (d: Decision) => void;
-};
+} & SettledProps;
 
-export function ChatMessages({ messages, status, onDecision }: Props) {
+export function ChatMessages({ messages, status, onDecision, settled, onSettled }: Props) {
   const finished = status !== "submitted" && status !== "streaming";
   return (
     <div className="space-y-3">
@@ -87,7 +103,13 @@ export function ChatMessages({ messages, status, onDecision }: Props) {
                   </p>
                 ) : null
               ) : isTool(p) ? (
-                <ToolPart key={i} part={p} onDecision={onDecision} />
+                <ToolPart
+                  key={i}
+                  part={p}
+                  onDecision={onDecision}
+                  settled={settled}
+                  onSettled={onSettled}
+                />
               ) : null,
             )}
             {finished && isLast && !hasText && !hasProposal && (

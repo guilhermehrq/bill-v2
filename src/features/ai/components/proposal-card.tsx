@@ -13,11 +13,18 @@ export type Decision = {
   errors: string[];
 };
 
+export type Settled = { kind: "approved"; results: ChatItemResult[] } | { kind: "rejected" };
+
 type Props = {
   proposalId: string;
   proposal: ChatProposalPayload;
   onDecision: (d: Decision) => void;
+  /** Decisão guardada fora do cartão: sobrevive a fechar e reabrir a gaveta. */
+  settled?: Settled;
+  onSettled?: (s: Settled) => void;
 };
+
+const UNKNOWN_ERROR = "Não foi possível concluir. Tente de novo.";
 
 type RowState = { selected: boolean; confirmed: boolean };
 
@@ -27,13 +34,22 @@ type Phase =
   | { name: "approved"; results: ChatItemResult[] }
   | { name: "rejected" };
 
-export function ProposalCard({ proposalId, proposal, onDecision }: Props) {
+export function ProposalCard({ proposalId, proposal, onDecision, settled, onSettled }: Props) {
   const [rows, setRows] = useState<Record<string, RowState>>(() =>
     Object.fromEntries(
-      proposal.items.map((i) => [i.id, { selected: i.risk === "normal", confirmed: false }]),
+      proposal.items.map((i) => [
+        i.id,
+        { selected: i.risk === "normal" && i.action !== "delete", confirmed: false },
+      ]),
     ),
   );
-  const [phase, setPhase] = useState<Phase>({ name: "open" });
+  const [phase, setPhase] = useState<Phase>(() =>
+    settled?.kind === "approved"
+      ? { name: "approved", results: settled.results }
+      : settled?.kind === "rejected"
+        ? { name: "rejected" }
+        : { name: "open" },
+  );
   const [error, setError] = useState<string | null>(null);
 
   const effective = proposal.items.filter((i) => {
@@ -50,10 +66,17 @@ export function ProposalCard({ proposalId, proposal, onDecision }: Props) {
     if (locked || effective.length === 0) return;
     setPhase({ name: "busy" });
     setError(null);
-    const res = await applyChatProposalAction(
-      proposalId,
-      effective.map((i) => ({ itemId: i.id, confirmRisk: i.risk === "alert" })),
-    );
+    let res: Awaited<ReturnType<typeof applyChatProposalAction>>;
+    try {
+      res = await applyChatProposalAction(
+        proposalId,
+        effective.map((i) => ({ itemId: i.id, confirmRisk: i.risk === "alert" })),
+      );
+    } catch {
+      setError(UNKNOWN_ERROR);
+      setPhase({ name: "open" });
+      return;
+    }
     if (!res.ok) {
       setError(res.error);
       setPhase({ name: "open" });
@@ -61,6 +84,7 @@ export function ProposalCard({ proposalId, proposal, onDecision }: Props) {
     }
     const failed = res.results.filter((r) => !r.ok);
     setPhase({ name: "approved", results: res.results });
+    onSettled?.({ kind: "approved", results: res.results });
     onDecision({
       kind: "approved",
       applied: res.results.length - failed.length,
@@ -73,13 +97,21 @@ export function ProposalCard({ proposalId, proposal, onDecision }: Props) {
     if (locked) return;
     setPhase({ name: "busy" });
     setError(null);
-    const res = await rejectChatProposalAction(proposalId);
+    let res: Awaited<ReturnType<typeof rejectChatProposalAction>>;
+    try {
+      res = await rejectChatProposalAction(proposalId);
+    } catch {
+      setError(UNKNOWN_ERROR);
+      setPhase({ name: "open" });
+      return;
+    }
     if (!res.ok) {
       setError(res.error);
       setPhase({ name: "open" });
       return;
     }
     setPhase({ name: "rejected" });
+    onSettled?.({ kind: "rejected" });
     onDecision({ kind: "rejected", applied: 0, failed: 0, errors: [] });
   }
 
