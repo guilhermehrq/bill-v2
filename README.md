@@ -122,7 +122,11 @@ Na fatura do cartão, o botão **Conferir com o PDF** compara o PDF do banco com
 O botão **Assistente** (canto da tela, em qualquer página) abre um chat. Você pergunta ("por que a fatura de dezembro subiu?", "quanto gastei com mercado em novembro?") e a IA consulta os seus dados por ferramentas **somente de leitura**.
 
 - **A IA só propõe, nunca executa.** Quando você pede um ajuste, a proposta aparece **na própria conversa** como um cartão com os itens ("antes → depois"), **Aprovar** e **Recusar**. Itens de risco (fatura paga, parcial ou fechada) vêm desmarcados e pedem um segundo aceite. O resultado da sua decisão volta para o chat e o assistente continua a partir dele.
-- **O que o chat propõe hoje:** apagar, alterar e criar lançamentos de uma fatura de cartão (`propor_fatura`). Contas, transferências, orçamentos, recorrências e metas entram em seguida, um domínio por vez.
+- **O que o chat propõe hoje:**
+  - Faturas de cartão: apagar, alterar e criar lançamentos (`propor_fatura`).
+  - Contas: lançar despesa ou receita, alterar, apagar e criar transferência (`propor_conta`). Datas de mês anterior ao corrente vêm desmarcadas como "Mês já fechado" e pedem segundo aceite.
+  - Não mexe, pelo chat, em transferência já criada, parcelamento, recorrência ou lançamento com vínculo de reembolso (nesses casos o assistente avisa que é manual).
+  - Orçamentos, recorrências e metas entram em seguida, um domínio por vez.
 - **Fora do chat, de propósito:** apagar ou mesclar conta, cartão e categoria; criar ou editar categorias; login, perfil, configurações e notificações.
 - **Anexar PDF** no chat usa o mesmo fluxo do botão da fatura e consome a cota de PDF.
 - **Limites:** 30 mensagens de histórico, 4000 caracteres por mensagem, 5 passos de ferramenta por resposta e cota diária `AI_DAILY_CHAT_LIMIT` (padrão 100). A conversa **não é guardada**: some ao recarregar a página.
