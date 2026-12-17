@@ -100,7 +100,9 @@ vi.mock("./proposals", () => ({
 vi.mock("@/features/cards/queries", () => ({ listFormCardOptions: vi.fn() }));
 vi.mock("@/features/transactions/queries", () => ({
   listFormAccountOptions: vi.fn(),
-  listFormCategoryOptions: async () => [{ id: CAT, name: "Mercado", parentName: null }],
+  listFormCategoryOptions: async () => [
+    { id: CAT, name: "Mercado", parentName: null, type: "expense" },
+  ],
 }));
 vi.mock("@/features/budgets/queries", () => ({ loadBudgetsOverview: vi.fn() }));
 vi.mock("@/features/settings/queries", () => ({ getUserSettings: vi.fn() }));

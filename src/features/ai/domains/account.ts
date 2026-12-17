@@ -126,6 +126,7 @@ export const accountDomain: DomainHandler<AccountOperation> = {
     const catNames = new Map(
       options.map((c) => [c.id, c.parentName ? `${c.parentName} › ${c.name}` : c.name]),
     );
+    const catTypes = new Map(options.map((c) => [c.id, c.type]));
     const accountIds = [
       ...new Set(
         operations.flatMap((op) =>
@@ -156,6 +157,10 @@ export const accountDomain: DomainHandler<AccountOperation> = {
         }
         if (!catNames.has(f.categoryId)) {
           skip(op, "categoria desconhecida");
+          continue;
+        }
+        if (catTypes.get(f.categoryId) !== f.kind) {
+          skip(op, "o tipo da categoria (receita/despesa) não bate com o do lançamento");
           continue;
         }
         const risk = riskOf([f.date], today);
@@ -217,6 +222,14 @@ export const accountDomain: DomainHandler<AccountOperation> = {
       }
       if (op.type === "update" && op.changes.categoryId && !catNames.has(op.changes.categoryId)) {
         skip(op, "categoria desconhecida");
+        continue;
+      }
+      if (
+        op.type === "update" &&
+        op.changes.categoryId &&
+        catTypes.get(op.changes.categoryId) !== cur.type
+      ) {
+        skip(op, "o tipo da categoria (receita/despesa) não bate com o do lançamento");
         continue;
       }
 
@@ -296,6 +309,10 @@ export const accountDomain: DomainHandler<AccountOperation> = {
     }
     if (blockReason(cur))
       return { ok: false, error: "Este lançamento não pode ser alterado pelo chat" };
+    // Um reembolso pode ter sido vinculado depois da proposta: apagar ou mudar o valor o quebraria.
+    if (cur.hasReimbursement && (op.type === "delete" || op.changes.amountCents !== undefined)) {
+      return { ok: false, error: "O lançamento tem vínculo de reembolso (faça manualmente)" };
+    }
     const dates = [cur.date, ...(op.type === "update" && op.changes.date ? [op.changes.date] : [])];
     if (!confirmRisk && riskOf(dates, today) === "alert") {
       return { ok: false, error: `${CLOSED_MONTH}: confirmação necessária` };

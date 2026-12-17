@@ -6,6 +6,7 @@ const ACC = "22222222-2222-4222-8222-222222222222";
 const ACC2 = "22222222-2222-4222-8222-222222222223";
 const FOREIGN = "22222222-2222-4222-8222-222222222999";
 const CAT = "66666666-6666-4666-8666-666666666666";
+const INCOME_CAT = "66666666-6666-4666-8666-666666666777";
 const TX = "55555555-5555-4555-8555-555555555551";
 
 const loadTx = vi.fn();
@@ -107,7 +108,10 @@ describe("accountDomain.build", () => {
         [ACC2, "Reserva"],
       ]),
     );
-    catOptions.mockResolvedValue([{ id: CAT, name: "Mercado", parentName: null }]);
+    catOptions.mockResolvedValue([
+      { id: CAT, name: "Mercado", parentName: null, type: "expense" },
+      { id: INCOME_CAT, name: "Salário", parentName: null, type: "income" },
+    ]);
     loadTx.mockResolvedValue(current());
   });
   afterEach(() => vi.useRealTimers());
@@ -135,6 +139,20 @@ describe("accountDomain.build", () => {
     const r = await build([create({ categoryId: "66666666-6666-4666-8666-666666666999" })]);
     expect(r.items).toEqual([]);
     expect(r.notes.join(" ")).toMatch(/categoria/i);
+  });
+
+  it("receita com categoria de despesa (e o inverso) é descartada com nota", async () => {
+    const a = await build([create({ kind: "income" })]);
+    expect(a.items).toEqual([]);
+    expect(a.notes.join(" ")).toMatch(/tipo/i);
+    const b = await build([create({ categoryId: INCOME_CAT })]);
+    expect(b.items).toEqual([]);
+  });
+
+  it("update que troca para categoria de outro tipo é descartado", async () => {
+    const r = await build([update({ categoryId: INCOME_CAT })]);
+    expect(r.items).toEqual([]);
+    expect(r.notes.join(" ")).toMatch(/tipo/i);
   });
 
   it("transferência entre contas do usuário gera item; conta alheia é descartada", async () => {
@@ -317,5 +335,21 @@ describe("accountDomain.apply", () => {
     updateAction.mockResolvedValue({ ok: false, error: "Dados inválidos" });
     const r = await accountDomain.apply(U, item(stored(update({ description: "N" }))), false);
     expect(r).toEqual({ ok: false, error: "Dados inválidos" });
+  });
+
+  it("vínculo de reembolso criado depois da proposta bloqueia apagar na hora de aplicar", async () => {
+    loadTx.mockResolvedValue(current({ hasReimbursement: true }));
+    const r = await accountDomain.apply(U, item(stored(del()), { action: "delete" }), false);
+    expect(r.ok).toBe(false);
+    expect(deleteAction).not.toHaveBeenCalled();
+  });
+
+  it("vínculo de reembolso novo também bloqueia mudar valor, mas não descrição", async () => {
+    loadTx.mockResolvedValue(current({ hasReimbursement: true }));
+    const amount = await accountDomain.apply(U, item(stored(update({ amountCents: 9000 }))), false);
+    expect(amount.ok).toBe(false);
+    expect(updateAction).not.toHaveBeenCalled();
+    const desc = await accountDomain.apply(U, item(stored(update({ description: "N" }))), false);
+    expect(desc.ok).toBe(true);
   });
 });
