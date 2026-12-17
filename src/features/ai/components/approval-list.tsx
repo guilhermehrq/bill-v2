@@ -206,7 +206,12 @@ export function ApprovalList({ summary, proposalId, categoryOptions, onApplied }
       <div className="space-y-3 border-t pt-3 text-sm">
         <p>
           Fatura vai de <span>{format(summary.appTotalCents)}</span> para{" "}
-          <span>{format(newTotal)}</span>; banco: <span>{format(summary.statementTotalCents)}</span>
+          <span>{format(newTotal)}</span>
+          {summary.statementTotalCents !== null && (
+            <>
+              ; banco: <span>{format(summary.statementTotalCents)}</span>
+            </>
+          )}
         </p>
         {error && <p className="text-destructive">{error}</p>}
         <Button onClick={apply} disabled={pending || effective.length === 0}>

@@ -84,7 +84,7 @@ export type StoredOperation = Operation & {
 export type ProposalPayload = {
   cardId: string;
   invoiceId: string;
-  statementTotalCents: number;
+  statementTotalCents: number | null;
   appTotalCents: number;
   operations: StoredOperation[];
   notes: string[];
