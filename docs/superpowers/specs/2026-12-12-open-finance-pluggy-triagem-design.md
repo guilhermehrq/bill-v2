@@ -1,7 +1,7 @@
 # Open Finance (Pluggy), caixa de entrada e categorização pelo histórico — Design
 
 **Data:** 2026-12-12
-**Status:** Rascunho para aprovação
+**Status:** Aprovado pelo usuário em 2026-12-17 (pendente revisão de construtor)
 
 ## Contexto e motivação
 
