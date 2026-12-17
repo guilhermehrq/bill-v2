@@ -3,18 +3,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const getUser = vi.fn();
 const applyOperations = vi.fn();
 const revalidatePath = vi.fn();
+const applyChat = vi.fn();
+const rejectProposal = vi.fn();
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { getUser: () => getUser() } }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: (...a: unknown[]) => revalidatePath(...a) }));
 vi.mock("./apply", () => ({ applyOperations: (...a: unknown[]) => applyOperations(...a) }));
+vi.mock("./apply-chat", () => ({ applyChatProposal: (...a: unknown[]) => applyChat(...a) }));
+vi.mock("./proposals", () => ({ rejectProposal: (...a: unknown[]) => rejectProposal(...a) }));
 
-import { applyProposalAction } from "./actions";
+import { applyChatProposalAction, applyProposalAction, rejectChatProposalAction } from "./actions";
 
 describe("applyProposalAction", () => {
   beforeEach(() => {
-    for (const m of [getUser, applyOperations, revalidatePath]) m.mockReset();
+    for (const m of [getUser, applyOperations, revalidatePath, applyChat, rejectProposal])
+      m.mockReset();
   });
 
   it("sem sessão devolve ok:false e não aplica", async () => {
@@ -39,5 +44,57 @@ describe("applyProposalAction", () => {
     applyOperations.mockResolvedValue({ results: [], error: "Proposta expirada" });
     const r = await applyProposalAction("p1", []);
     expect(r).toEqual({ ok: false, error: "Proposta expirada" });
+  });
+});
+
+describe("ações do chat", () => {
+  beforeEach(() => {
+    for (const m of [getUser, applyOperations, revalidatePath, applyChat, rejectProposal])
+      m.mockReset();
+  });
+
+  it("applyChatProposalAction sem sessão devolve ok:false e não aplica", async () => {
+    getUser.mockResolvedValue({ data: { user: null } });
+    expect((await applyChatProposalAction("p1", [])).ok).toBe(false);
+    expect(applyChat).not.toHaveBeenCalled();
+  });
+
+  it("applyChatProposalAction usa o userId da sessão e revalida", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+    applyChat.mockResolvedValue({ results: [{ itemId: "a", ok: true }] });
+    const r = await applyChatProposalAction("p1", [{ itemId: "a", confirmRisk: false }]);
+    expect(r).toEqual({ ok: true, results: [{ itemId: "a", ok: true }] });
+    expect(applyChat.mock.calls[0]?.[0]).toBe("u1");
+    expect(revalidatePath).toHaveBeenCalledWith("/cartoes");
+    expect(revalidatePath).toHaveBeenCalledWith("/extrato");
+  });
+
+  it("applyChatProposalAction repassa o erro da proposta", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+    applyChat.mockResolvedValue({ results: [], error: "Proposta expirada ou recusada" });
+    expect(await applyChatProposalAction("p1", [])).toEqual({
+      ok: false,
+      error: "Proposta expirada ou recusada",
+    });
+  });
+
+  it("rejectChatProposalAction sem sessão não recusa nada", async () => {
+    getUser.mockResolvedValue({ data: { user: null } });
+    expect((await rejectChatProposalAction("p1")).ok).toBe(false);
+    expect(rejectProposal).not.toHaveBeenCalled();
+  });
+
+  it("rejectChatProposalAction chama rejectProposal com o userId da sessão", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+    rejectProposal.mockResolvedValue(true);
+    expect(await rejectChatProposalAction("p1")).toEqual({ ok: true });
+    expect(rejectProposal).toHaveBeenCalledWith("u1", "p1");
+  });
+
+  it("rejectChatProposalAction avisa quando não havia proposta pendente", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+    rejectProposal.mockResolvedValue(false);
+    const r = await rejectChatProposalAction("p1");
+    expect(r.ok).toBe(false);
   });
 });

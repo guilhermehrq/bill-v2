@@ -1,16 +1,17 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { aiProposals } from "@/db/schema";
+import type { ChatProposalPayload } from "./domains/types";
 import type { ProposalPayload } from "./schemas";
 
 const TTL_MS = 24 * 3_600_000;
 
-type StoredPayload = ProposalPayload & { applied?: string[] };
+export type StoredPayload = (ProposalPayload & { applied?: string[] }) | ChatProposalPayload;
 
 export async function saveProposal(
   userId: string,
-  kind: "invoice-pdf",
-  payload: ProposalPayload,
+  kind: "invoice-pdf" | "chat",
+  payload: ProposalPayload | ChatProposalPayload,
 ): Promise<{ id: string; expiresAt: Date }> {
   const expiresAt = new Date(Date.now() + TTL_MS);
   const rows = await db
@@ -103,4 +104,20 @@ export async function releaseOperation(
       updatedAt: sql`now()`,
     })
     .where(and(eq(aiProposals.id, id), eq(aiProposals.userId, userId)));
+}
+
+/** Recusa a proposta (só se ainda pendente); depois disso ela não pode ser aplicada. */
+export async function rejectProposal(userId: string, id: string): Promise<boolean> {
+  const rows = await db
+    .update(aiProposals)
+    .set({ status: "rejected", updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(aiProposals.id, id),
+        eq(aiProposals.userId, userId),
+        eq(aiProposals.status, "pending"),
+      ),
+    )
+    .returning({ id: aiProposals.id });
+  return rows.length > 0;
 }

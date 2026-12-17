@@ -76,7 +76,7 @@ async function liveRisk(
 
 const RISK_MESSAGE = "A fatura está fechada/paga agora: confirmação necessária";
 
-async function applyOne(
+export async function applyOne(
   userId: string,
   op: StoredOperation,
   sel: Selection,
@@ -182,6 +182,7 @@ export async function applyOperations(
   if (!proposal) return { results: [], error: "Proposta não encontrada" };
   if (isExpired(proposal)) return { results: [], error: "Proposta expirada: refaça a análise" };
 
+  if ("kind" in proposal.payload) return { results: [], error: "Proposta não encontrada" };
   const applied = appliedOperationIds(proposal.payload);
   const ops = new Map(proposal.payload.operations.map((o) => [o.id, o]));
 

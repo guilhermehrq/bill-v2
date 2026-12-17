@@ -82,7 +82,7 @@ describe("loadProposal", () => {
     state.rows = [{ id: "p1", userId: "u1", status: "pending", expiresAt: new Date(), payload }];
     const p = await loadProposal("u1", "p1");
     expect(p?.id).toBe("p1");
-    expect(p?.payload.cardId).toBe("c");
+    expect((p?.payload as ProposalPayload).cardId).toBe("c");
   });
 
   it("devolve null quando é de outro usuário", async () => {
