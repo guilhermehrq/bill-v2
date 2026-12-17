@@ -18,6 +18,23 @@ vi.mock("./account-queries", () => ({
   ownedAccounts: vi.fn(),
 }));
 vi.mock("@/features/transactions/queries", () => ({ listFormCategoryOptions: vi.fn() }));
+vi.mock("./planning-queries", () => ({
+  loadBudgetAmount: vi.fn(),
+  countBudgets: vi.fn(),
+  loadGoal: vi.fn(),
+  loadRecurrence: vi.fn(),
+  ownedCards: vi.fn(),
+}));
+vi.mock("@/features/budgets/actions", () => ({
+  upsertBudgetAction: vi.fn(),
+  copyBudgetsFromMonthAction: vi.fn(),
+}));
+vi.mock("@/features/goals/actions", () => ({ contributeGoalAction: vi.fn() }));
+vi.mock("@/features/recurrences/actions", () => ({
+  createRecurrenceAction: vi.fn(),
+  updateRecurrenceAction: vi.fn(),
+  setRecurrenceActiveAction: vi.fn(),
+}));
 vi.mock("./proposals", () => ({ saveProposal: (...a: unknown[]) => save(...a) }));
 vi.mock("@/features/transactions/actions", () => ({
   createTransactionAction: (...a: unknown[]) => txActions(...a),
@@ -156,5 +173,41 @@ describe("buildChatTools", () => {
     expect(out.ok).toBe(false);
     expect(out.message).toMatch(/conta não encontrada/);
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it("as três ferramentas de planejamento existem e nenhuma permite criar categoria", () => {
+    const names = Object.keys(buildChatTools(U));
+    expect(names).toEqual(
+      expect.arrayContaining(["propor_orcamento", "propor_meta", "propor_recorrencia"]),
+    );
+    expect(names.some((n) => /categoria/i.test(n.replace("listarCategorias", "")))).toBe(false);
+    expect(names.filter((n) => n.startsWith("propor_")).sort()).toEqual([
+      "propor_conta",
+      "propor_fatura",
+      "propor_meta",
+      "propor_orcamento",
+      "propor_recorrencia",
+    ]);
+  });
+
+  it("propor_orcamento rejeita mês inexistente e valor zero antes de chegar ao domínio", () => {
+    const t = tool("propor_orcamento");
+    const op = (over: object) => ({
+      operations: [
+        {
+          id: "s",
+          type: "set",
+          categoryId: INV,
+          month: "2027-01-01",
+          amountCents: 80000,
+          reason: "r",
+          evidence: "e",
+          ...over,
+        },
+      ],
+    });
+    expect(t.inputSchema.safeParse(op({})).success).toBe(true);
+    expect(t.inputSchema.safeParse(op({ month: "2027-13-01" })).success).toBe(false);
+    expect(t.inputSchema.safeParse(op({ amountCents: 0 })).success).toBe(false);
   });
 });

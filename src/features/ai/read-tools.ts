@@ -3,6 +3,8 @@ import { z } from "zod";
 import { loadBudgetsOverview } from "@/features/budgets/queries";
 import { getInvoiceByMonth, listInvoicesForCard } from "@/features/cards/invoice-queries";
 import { listFormCardOptions } from "@/features/cards/queries";
+import { listGoals } from "@/features/goals/queries";
+import { listRecurrences } from "@/features/recurrences/queries";
 import { getUserSettings } from "@/features/settings/queries";
 import { listFormAccountOptions, listFormCategoryOptions } from "@/features/transactions/queries";
 import { searchTransactions } from "@/features/transactions/list-queries";
@@ -159,6 +161,44 @@ export function buildReadTools(userId: string): Record<string, Tool> {
             nome: c.name,
             tipo: c.type,
             pai: c.parentName,
+          })),
+        };
+      },
+    }),
+
+    listarRecorrencias: tool({
+      description:
+        "Lista as recorrências do usuário (id, descrição, valor em centavos, tipo, frequência e se está ativa).",
+      inputSchema: z.object({}),
+      execute: async () => {
+        const rows = await listRecurrences(userId);
+        return {
+          recorrencias: rows.map((r) => ({
+            id: r.id,
+            descricao: r.description,
+            valorCents: r.amountCents,
+            tipo: r.type,
+            frequencia: r.frequency,
+            ativa: r.active,
+          })),
+        };
+      },
+    }),
+
+    listarMetas: tool({
+      description:
+        "Lista as metas do usuário (id, nome, progresso e alvo em centavos, se está vinculada a conta e se está arquivada). Aporte manual só vale para meta sem conta e não arquivada.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        const rows = await listGoals(userId);
+        return {
+          metas: rows.map((g) => ({
+            id: g.id,
+            nome: g.name,
+            atualCents: g.currentCents,
+            alvoCents: g.targetCents,
+            vinculadaConta: g.accountId !== null,
+            arquivada: g.archived,
           })),
         };
       },

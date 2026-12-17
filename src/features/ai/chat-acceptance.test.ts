@@ -67,6 +67,29 @@ vi.mock("./account-queries", () => ({
   loadAccountTransaction: vi.fn(),
   ownedAccounts: async () => new Map([[ACC, "Nubank"]]),
 }));
+const loadBudgetAmount = vi.fn();
+const loadRecurrence = vi.fn();
+const upsertBudget = vi.fn();
+const setActive = vi.fn();
+vi.mock("./planning-queries", () => ({
+  loadBudgetAmount: (...a: unknown[]) => loadBudgetAmount(...a),
+  countBudgets: vi.fn(),
+  loadGoal: vi.fn(),
+  loadRecurrence: (...a: unknown[]) => loadRecurrence(...a),
+  ownedCards: vi.fn(),
+}));
+vi.mock("@/features/recurrences/actions", () => ({
+  createRecurrenceAction: vi.fn(),
+  updateRecurrenceAction: vi.fn(),
+  setRecurrenceActiveAction: (...a: unknown[]) => setActive(...a),
+}));
+vi.mock("@/features/goals/queries", () => ({ listGoals: vi.fn() }));
+vi.mock("@/features/recurrences/queries", () => ({ listRecurrences: vi.fn() }));
+vi.mock("@/features/budgets/actions", () => ({
+  upsertBudgetAction: (...a: unknown[]) => upsertBudget(...a),
+  copyBudgetsFromMonthAction: vi.fn(),
+}));
+vi.mock("@/features/goals/actions", () => ({ contributeGoalAction: vi.fn() }));
 vi.mock("./installment-row", () => ({ insertInstallmentRow: vi.fn() }));
 vi.mock("./proposals", () => ({
   saveProposal: async (_u: string, _k: string, payload: ChatProposalPayload) => {
@@ -233,5 +256,77 @@ describe("aceite do chat", () => {
     const r2 = await applyChatProposal(U, "p1", [{ itemId: "item-1", confirmRisk: true }]);
     expect(r2.results[0]?.ok).toBe(true);
     expect(createAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("orçamento de R$ 800 para Mercado em janeiro: propõe sem escrever e aprovar chama upsert uma vez", async () => {
+    loadBudgetAmount.mockResolvedValue(null);
+    upsertBudget.mockResolvedValue({ ok: true, data: undefined });
+    const out = (await run("propor_orcamento", {
+      operations: [
+        {
+          id: "b",
+          type: "set",
+          categoryId: CAT,
+          month: "2027-01-01",
+          amountCents: 80000,
+          reason: "pedido do usuário",
+          evidence: "mensagem",
+        },
+      ],
+    })) as { ok: boolean; proposal: ChatProposalPayload };
+    expect(out.ok).toBe(true);
+    expect(out.proposal.items[0]).toMatchObject({ domain: "budget", risk: "normal" });
+    expect(upsertBudget).not.toHaveBeenCalled();
+    const sel = [{ itemId: "item-1", confirmRisk: false }];
+    await applyChatProposal(U, "p1", sel);
+    await applyChatProposal(U, "p1", sel);
+    expect(upsertBudget).toHaveBeenCalledTimes(1);
+    expect(upsertBudget).toHaveBeenCalledWith({
+      categoryId: CAT,
+      month: "2027-01-01",
+      amountCents: 80000,
+    });
+  });
+
+  it("pausar a recorrência X gera setActive e só pausa ao aprovar", async () => {
+    const REC = "99999999-9999-4999-8999-999999999991";
+    loadRecurrence.mockResolvedValue({
+      id: REC,
+      description: "Netflix",
+      amountCents: 5590,
+      endDate: null,
+      dayOfMonth: 10,
+      active: true,
+    });
+    setActive.mockResolvedValue({ ok: true, data: undefined });
+    const out = (await run("propor_recorrencia", {
+      operations: [
+        {
+          id: "p",
+          type: "setActive",
+          recurrenceId: REC,
+          active: false,
+          reason: "r",
+          evidence: "e",
+        },
+      ],
+    })) as { ok: boolean };
+    expect(out.ok).toBe(true);
+    expect(setActive).not.toHaveBeenCalled();
+    await applyChatProposal(U, "p1", [{ itemId: "item-1", confirmRisk: false }]);
+    expect(setActive).toHaveBeenCalledWith(REC, false);
+  });
+
+  it("nenhum propor_* aceita criar categoria", () => {
+    const tools = buildChatTools(U) as unknown as Record<
+      string,
+      { inputSchema: { safeParse: (v: unknown) => { success: boolean } } }
+    >;
+    for (const name of Object.keys(tools).filter((n) => n.startsWith("propor_"))) {
+      const r = tools[name]!.inputSchema.safeParse({
+        operations: [{ id: "x", type: "createCategory", name: "Nova", reason: "r", evidence: "e" }],
+      });
+      expect(r.success).toBe(false);
+    }
   });
 });

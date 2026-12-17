@@ -9,6 +9,7 @@ import type { SplitInput } from "@/features/transactions/split-amounts";
 import { format } from "@/lib/money";
 import { loadAccountTransaction, ownedAccounts, type AccountTransaction } from "../account-queries";
 import { rescaleSplits } from "../splits";
+import { todayInSaoPaulo } from "../today";
 import type { DomainHandler, ProposalItem } from "./types";
 
 const uuid = z.string().uuid();
@@ -64,10 +65,6 @@ export const CLOSED_MONTH = "Mês já fechado";
 /** Mês anterior ao corrente conta como fechado. `today` e `date` em AAAA-MM-DD. */
 export function classifyAccountRisk(dateStr: string, today: string): "normal" | "alert" {
   return dateStr.slice(0, 7) < today.slice(0, 7) ? "alert" : "normal";
-}
-
-function todayInSaoPaulo(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 }
 
 type Before = {
