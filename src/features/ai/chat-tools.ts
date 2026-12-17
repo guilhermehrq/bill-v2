@@ -4,6 +4,7 @@ import type { ChatProposalPayload, DomainId } from "./domains/types";
 import { getDomain } from "./domains/registry";
 import { saveProposal } from "./proposals";
 import { buildReadTools } from "./read-tools";
+import { accountOperationSchema } from "./domains/account";
 import { operationSchema } from "./schemas";
 
 const MAX_OPERATIONS = 30;
@@ -69,6 +70,12 @@ export function buildChatTools(userId: string): Record<string, Tool> {
       ctxSchema: z.object({ cardId: z.string().uuid(), invoiceId: z.string().uuid() }),
       opsSchema: operationSchema,
       title: "Ajustes na fatura",
+    }),
+    propor_conta: makeProposeTool(userId, "account", {
+      description: `Propõe lançar despesa ou receita em uma CONTA, criar transferência entre contas, ou alterar/apagar lançamento de conta. Lançamento de cartão NÃO vai aqui: use propor_fatura. Transferência só pode ser criada (alterar ou apagar é manual). ${PROPOSE_RULES} Valores em centavos, sempre positivos; datas AAAA-MM-DD; toda despesa/receita precisa de categoria.`,
+      ctxSchema: z.object({}),
+      opsSchema: accountOperationSchema,
+      title: "Ajustes em contas",
     }),
   };
 }

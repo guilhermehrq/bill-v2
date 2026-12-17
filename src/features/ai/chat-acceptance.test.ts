@@ -5,6 +5,8 @@ const U = "11111111-1111-4111-8111-111111111111";
 const CARD = "22222222-2222-4222-8222-222222222222";
 const INV = "33333333-3333-4333-8333-333333333333";
 const TX_OK = "55555555-5555-4555-8555-555555555551";
+const ACC = "22222222-2222-4222-8222-2222222222aa";
+const CAT = "66666666-6666-4666-8666-666666666666";
 const TX_OTHER_CARD = "55555555-5555-4555-8555-555555555599";
 
 const search = vi.fn();
@@ -61,6 +63,10 @@ vi.mock("./apply-queries", () => ({
   loadInvoiceCard: async () => ({ creditCardId: CARD }),
   loadInvoiceStatus: async () => "current",
 }));
+vi.mock("./account-queries", () => ({
+  loadAccountTransaction: vi.fn(),
+  ownedAccounts: async () => new Map([[ACC, "Nubank"]]),
+}));
 vi.mock("./installment-row", () => ({ insertInstallmentRow: vi.fn() }));
 vi.mock("./proposals", () => ({
   saveProposal: async (_u: string, _k: string, payload: ChatProposalPayload) => {
@@ -94,7 +100,9 @@ vi.mock("./proposals", () => ({
 vi.mock("@/features/cards/queries", () => ({ listFormCardOptions: vi.fn() }));
 vi.mock("@/features/transactions/queries", () => ({
   listFormAccountOptions: vi.fn(),
-  listFormCategoryOptions: async () => [],
+  listFormCategoryOptions: async () => [
+    { id: CAT, name: "Mercado", parentName: null, type: "expense" },
+  ],
 }));
 vi.mock("@/features/budgets/queries", () => ({ loadBudgetsOverview: vi.fn() }));
 vi.mock("@/features/settings/queries", () => ({ getUserSettings: vi.fn() }));
@@ -173,5 +181,57 @@ describe("aceite do chat", () => {
     const r = await applyChatProposal(U, "p1", [{ itemId: "item-1", confirmRisk: false }]);
     expect(r).toEqual({ results: [], error: "Proposta expirada ou recusada" });
     expect(deleteAction).not.toHaveBeenCalled();
+  });
+
+  const expense = (date: string) => ({
+    operations: [
+      {
+        id: "x",
+        type: "create",
+        fields: {
+          kind: "expense",
+          accountId: ACC,
+          description: "Mercado",
+          amountCents: 5000,
+          date,
+          categoryId: CAT,
+          isPaid: true,
+        },
+        reason: "pedido do usuário",
+        evidence: "mensagem",
+      },
+    ],
+  });
+
+  it("despesa em conta do mês corrente: propõe sem escrever e aprovar cria uma vez", async () => {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
+      new Date(),
+    );
+    createAction.mockResolvedValue({ ok: true, data: { id: "n" } });
+    const out = (await run("propor_conta", expense(today))) as {
+      ok: boolean;
+      proposal: ChatProposalPayload;
+    };
+    expect(out.ok).toBe(true);
+    expect(out.proposal.items[0]).toMatchObject({ domain: "account", risk: "normal" });
+    expect(createAction).not.toHaveBeenCalled();
+    const sel = [{ itemId: "item-1", confirmRisk: false }];
+    await applyChatProposal(U, "p1", sel);
+    await applyChatProposal(U, "p1", sel);
+    expect(createAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("despesa de mês passado vem alert e sem confirmRisk nada é criado", async () => {
+    createAction.mockResolvedValue({ ok: true, data: { id: "n" } });
+    const out = (await run("propor_conta", expense("2020-01-10"))) as {
+      proposal: ChatProposalPayload;
+    };
+    expect(out.proposal.items[0]).toMatchObject({ risk: "alert", riskLabel: "Mês já fechado" });
+    const r = await applyChatProposal(U, "p1", [{ itemId: "item-1", confirmRisk: false }]);
+    expect(r.results[0]?.ok).toBe(false);
+    expect(createAction).not.toHaveBeenCalled();
+    const r2 = await applyChatProposal(U, "p1", [{ itemId: "item-1", confirmRisk: true }]);
+    expect(r2.results[0]?.ok).toBe(true);
+    expect(createAction).toHaveBeenCalledTimes(1);
   });
 });
