@@ -67,6 +67,16 @@ vi.mock("./account-queries", () => ({
   loadAccountTransaction: vi.fn(),
   ownedAccounts: async () => new Map([[ACC, "Nubank"]]),
 }));
+vi.mock("./planning-queries", () => ({
+  loadBudgetAmount: vi.fn(),
+  countBudgets: vi.fn(),
+  loadGoal: vi.fn(),
+}));
+vi.mock("@/features/budgets/actions", () => ({
+  upsertBudgetAction: vi.fn(),
+  copyBudgetsFromMonthAction: vi.fn(),
+}));
+vi.mock("@/features/goals/actions", () => ({ contributeGoalAction: vi.fn() }));
 vi.mock("./installment-row", () => ({ insertInstallmentRow: vi.fn() }));
 vi.mock("./proposals", () => ({
   saveProposal: async (_u: string, _k: string, payload: ChatProposalPayload) => {
