@@ -25,7 +25,7 @@ export class AiExtractionError extends Error {
   }
 }
 
-function getModel() {
+export function getModel() {
   const cfg = getAiConfig();
   if (!cfg.enabled || !cfg.apiKey) throw new AiUnavailableError();
   return createGoogleGenerativeAI({ apiKey: cfg.apiKey })(cfg.model);
