@@ -12,7 +12,7 @@ import {
   transactionCategorySplits,
 } from "@/db/schema";
 import { createClient } from "@/lib/supabase/server";
-import { computeInvoiceDates } from "@/features/cards/invoice-dates";
+import { getOrCreateInvoiceId } from "@/features/cards/invoice-ensure";
 import {
   createIncomeOrExpenseSchema,
   createTransferSchema,
@@ -1341,58 +1341,4 @@ function addMonthsToReference(referenceMonth: string, months: number): string {
   const targetYear = y + Math.floor(monthIndex / 12);
   const targetMonth = ((monthIndex % 12) + 12) % 12;
   return `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}-01`;
-}
-
-async function getOrCreateInvoiceId(
-  userId: string,
-  cardId: string,
-  referenceMonth: string,
-  closingDay: number,
-  dueDay: number,
-): Promise<string> {
-  const [existing] = await db
-    .select({ id: creditCardInvoices.id })
-    .from(creditCardInvoices)
-    .where(
-      and(
-        eq(creditCardInvoices.userId, userId),
-        eq(creditCardInvoices.creditCardId, cardId),
-        eq(creditCardInvoices.referenceMonth, referenceMonth),
-      ),
-    )
-    .limit(1);
-  if (existing) return existing.id;
-
-  const { closingDate, dueDate } = computeInvoiceDates(referenceMonth, closingDay, dueDay);
-  const [created] = await db
-    .insert(creditCardInvoices)
-    .values({
-      userId,
-      creditCardId: cardId,
-      referenceMonth,
-      closingDate,
-      dueDate,
-      status: "open",
-    })
-    .onConflictDoNothing({
-      target: [creditCardInvoices.creditCardId, creditCardInvoices.referenceMonth],
-    })
-    .returning({ id: creditCardInvoices.id });
-
-  if (created) return created.id;
-
-  // Race condition: another connection inserted between the SELECT and INSERT.
-  const [reread] = await db
-    .select({ id: creditCardInvoices.id })
-    .from(creditCardInvoices)
-    .where(
-      and(
-        eq(creditCardInvoices.userId, userId),
-        eq(creditCardInvoices.creditCardId, cardId),
-        eq(creditCardInvoices.referenceMonth, referenceMonth),
-      ),
-    )
-    .limit(1);
-  if (!reread) throw new Error("Falha ao localizar fatura");
-  return reread.id;
 }
