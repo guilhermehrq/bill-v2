@@ -136,8 +136,20 @@ expira em) e `ai_usage` (user_id, dia, contagem por tipo) para limite e auditori
 - Ferramentas **somente leitura**, finas e com `userId` fixado pela sessão: buscar
   transações, resumo de fatura, totais por categoria/período, listar faturas, orçamento
   do mês. Cada uma reaproveita as consultas existentes.
-- Pedido de escrita no chat usa a ferramenta `propor_operacoes`, que gera uma proposta
-  exibida no mesmo cartão de aprovação da etapa 1.
+- **Escrita por domínio, sempre como proposta.** Cada domínio do app que faz sentido tem sua
+  ferramenta de proposta (`propor_fatura`, depois `propor_conta`, `propor_orcamento`,
+  `propor_recorrencia`, `propor_meta`). Ela só valida e salva uma proposta; quem escreve é a
+  ação de servidor existente, depois da aprovação do usuário. Um **registro de domínios**
+  (validar, descrever "antes → depois", classificar risco, aplicar) evita um esquema único
+  gigante, que o Gemini não aguenta bem, e deixa cada domínio novo ser um módulo.
+- **Aprovação dentro do chat, como cartão.** A proposta aparece na própria conversa como um
+  cartão com os itens ("antes → depois"), **Aprovar** e **Recusar**. Itens de risco (fatura
+  paga/parcial/fechada, mês passado em conta) vêm desmarcados e pedem confirmação extra. Ao
+  decidir, o resultado volta para a conversa e o assistente continua a partir dele.
+- Entram por camadas, cada uma num PR: **base + fatura do cartão**; **transações de conta e
+  transferências**; **orçamentos, recorrências e metas**.
+- Fora do chat, de propósito: apagar/mesclar conta, cartão ou categoria, criar/editar
+  categorias (a IA continua sem mexer nelas), login, perfil, configurações, notificações.
 - Anexar PDF no chat reutiliza o pipeline da etapa 1.
 - Conversa mantida só no navegador durante a sessão; sem histórico no banco no início.
 
