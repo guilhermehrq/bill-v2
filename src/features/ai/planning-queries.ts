@@ -1,6 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { budgets, goals } from "@/db/schema";
+import { budgets, creditCards, goals, recurrences } from "@/db/schema";
 
 /** Orçado atual da categoria no mês (AAAA-MM-01), ou null se não houver. */
 export async function loadBudgetAmount(
@@ -53,4 +53,43 @@ export async function loadGoal(userId: string, goalId: string): Promise<GoalStat
   return row
     ? { ...row, currentCents: Number(row.currentCents), targetCents: Number(row.targetCents) }
     : null;
+}
+
+export type RecurrenceState = {
+  id: string;
+  description: string;
+  amountCents: number;
+  endDate: string | null;
+  dayOfMonth: number | null;
+  active: boolean;
+};
+
+/** Recorrência do usuário (null se não for dele). */
+export async function loadRecurrence(
+  userId: string,
+  recurrenceId: string,
+): Promise<RecurrenceState | null> {
+  const [row] = await db
+    .select({
+      id: recurrences.id,
+      description: recurrences.description,
+      amountCents: recurrences.amountCents,
+      endDate: recurrences.endDate,
+      dayOfMonth: recurrences.dayOfMonth,
+      active: recurrences.active,
+    })
+    .from(recurrences)
+    .where(and(eq(recurrences.id, recurrenceId), eq(recurrences.userId, userId)))
+    .limit(1);
+  return row ? { ...row, amountCents: Number(row.amountCents) } : null;
+}
+
+/** Dos cartões pedidos, só os que são do usuário: id → nome. */
+export async function ownedCards(userId: string, ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: creditCards.id, name: creditCards.name })
+    .from(creditCards)
+    .where(and(eq(creditCards.userId, userId), inArray(creditCards.id, ids)));
+  return new Map(rows.map((r) => [r.id, r.name]));
 }

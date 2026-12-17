@@ -71,7 +71,15 @@ vi.mock("./planning-queries", () => ({
   loadBudgetAmount: vi.fn(),
   countBudgets: vi.fn(),
   loadGoal: vi.fn(),
+  loadRecurrence: vi.fn(),
+  ownedCards: vi.fn(),
 }));
+vi.mock("@/features/recurrences/actions", () => ({
+  createRecurrenceAction: vi.fn(),
+  updateRecurrenceAction: vi.fn(),
+  setRecurrenceActiveAction: vi.fn(),
+}));
+vi.mock("@/features/recurrences/queries", () => ({ listRecurrences: vi.fn() }));
 vi.mock("@/features/budgets/actions", () => ({
   upsertBudgetAction: vi.fn(),
   copyBudgetsFromMonthAction: vi.fn(),

@@ -23,6 +23,10 @@ vi.mock("@/features/transactions/queries", () => ({
 vi.mock("@/features/budgets/queries", () => ({
   loadBudgetsOverview: (...a: unknown[]) => budgetsOverview(...a),
 }));
+const listRec = vi.fn();
+vi.mock("@/features/recurrences/queries", () => ({
+  listRecurrences: (...a: unknown[]) => listRec(...a),
+}));
 vi.mock("@/features/settings/queries", () => ({
   getUserSettings: async () => ({ creditCardReportMode: "invoice_due_date" }),
 }));
@@ -192,5 +196,36 @@ describe("buildReadTools", () => {
     })) as { totalCents: number; truncado: boolean };
     expect(out.truncado).toBe(true);
     expect(out.totalCents).toBe(2500 * 100);
+  });
+
+  it("listarRecorrencias expõe só os campos combinados e usa o userId da closure", async () => {
+    listRec.mockResolvedValue([
+      {
+        id: "r1",
+        description: "Netflix",
+        amountCents: 5590,
+        type: "expense",
+        frequency: "monthly",
+        active: true,
+        accountId: "a-secreto",
+        accountName: "Conta X",
+        categoryName: "Assinaturas",
+        startDate: "2026-01-01",
+      },
+    ]);
+    const out = await run(buildReadTools("dono"), "listarRecorrencias", { userId: "invasor" });
+    expect(listRec).toHaveBeenCalledWith("dono");
+    expect(out).toEqual({
+      recorrencias: [
+        {
+          id: "r1",
+          descricao: "Netflix",
+          valorCents: 5590,
+          tipo: "expense",
+          frequencia: "monthly",
+          ativa: true,
+        },
+      ],
+    });
   });
 });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { loadBudgetsOverview } from "@/features/budgets/queries";
 import { getInvoiceByMonth, listInvoicesForCard } from "@/features/cards/invoice-queries";
 import { listFormCardOptions } from "@/features/cards/queries";
+import { listRecurrences } from "@/features/recurrences/queries";
 import { getUserSettings } from "@/features/settings/queries";
 import { listFormAccountOptions, listFormCategoryOptions } from "@/features/transactions/queries";
 import { searchTransactions } from "@/features/transactions/list-queries";
@@ -159,6 +160,25 @@ export function buildReadTools(userId: string): Record<string, Tool> {
             nome: c.name,
             tipo: c.type,
             pai: c.parentName,
+          })),
+        };
+      },
+    }),
+
+    listarRecorrencias: tool({
+      description:
+        "Lista as recorrências do usuário (id, descrição, valor em centavos, tipo, frequência e se está ativa).",
+      inputSchema: z.object({}),
+      execute: async () => {
+        const rows = await listRecurrences(userId);
+        return {
+          recorrencias: rows.map((r) => ({
+            id: r.id,
+            descricao: r.description,
+            valorCents: r.amountCents,
+            tipo: r.type,
+            frequencia: r.frequency,
+            ativa: r.active,
           })),
         };
       },
