@@ -1,7 +1,7 @@
 # Open Finance (Pluggy), caixa de entrada e categorização pelo histórico — Design
 
 **Data:** 2026-12-12
-**Status:** Aprovado pelo usuário em 2026-12-17 (pendente revisão de construtor)
+**Status:** Aprovado pelo usuário em 2026-12-17; revisão de construtor feita (ver "Decisões da revisão de construtor")
 
 ## Contexto e motivação
 
@@ -377,7 +377,8 @@ vistas, editadas e apagadas numa lista simples na tela de conexões.
 - **Compra parcelada nova.**
   - Entrada com `installment_number = 1` e `installment_total = N` sem vínculo: a sugestão
     "criar" cria a compra com as **N parcelas** pelo `createInstallments`. A 1ª é a do
-    banco e as outras ficam previstas (`is_paid = false`), cada uma na fatura certa. Nos
+    banco e as outras ficam previstas (no sentido definido em §4: sem `source_external_id`,
+    com `is_paid = true` como todo lançamento de cartão), cada uma na fatura certa. Nos
     meses seguintes, a parcela k/N do banco casa com a prevista com nota alta.
   - Entrada com parcela `k > 1` sem vínculo, típica de compra anterior ao corte: sugere criar
     só essa parcela e oferece "criar também as parcelas k+1..N como previstas". A parcela
@@ -444,9 +445,9 @@ como estão:
 
 O caminho é extrair o núcleo de cada ação numa função interna que recebe `userId` e devolve
 os ids criados, deixando a ação de servidor como casca. Essa extração é **trabalho novo deste projeto**: a
-Etapa 1 da IA tem `applyOperations` e `risk.ts` (branch `feat/assistente-ia-gemini`, ainda
-não mergeada), mas não um núcleo com `userId` para as ações de transação, e
-`buildStoredOperations` só existe nos planos das Etapas 2 e 3. A triagem chama o núcleo. O cron **só lê e grava
+Etapa 1 da IA (já em `main`: `ai/apply.ts`, `ai/risk.ts`, `ai/build-operations.ts`) tem
+`applyOperations` e a regra de risco; antes de extrair, o plano confere o que
+`build-operations.ts` já oferece com `userId`. O que faltar é trabalho novo deste projeto. A triagem chama o núcleo. O cron **só lê e grava
 `bank_entries`**: nunca cria transação, então não precisa de sessão para isso.
 
 ### 9. Segurança
@@ -492,13 +493,37 @@ não mergeada), mas não um núcleo com `userId` para as ações de transação,
 
 ## Dependências
 
-- **Etapa 1 da IA (`feat/assistente-ia-gemini`, 24 commits à frente da `main`, não
-  mergeada).** A §7 reaproveita a regra de risco de fatura (`ai/risk.ts`:
-  `classifyInvoiceRisk`, `invoiceEffect`) e o padrão de `invoiceId` explícito de
-  `applyOperations`. Esta spec **assume a Etapa 1 mergeada em `main`** antes de começar. Se
-  não for, a triagem precisa trazer a própria versão da regra, e as duas divergem.
+- **Etapa 1 da IA: já mergeada em `main`.** A §7 reaproveita a regra de risco de fatura
+  (`ai/risk.ts`: `classifyInvoiceRisk`, `invoiceEffect`) e o padrão de `invoiceId` explícito de
+  `applyOperations`. A triagem importa essas funções, sem versão própria.
 - As Etapas 2 e 3 da IA **não** são pré-requisito.
 - Specs de comprometimento e de cartões: ainda não escritas; esta spec não depende delas.
+
+## Decisões da revisão de construtor (2026-12-17)
+
+Respostas às perguntas que a revisão levantou. As marcadas _(escolha do construtor)_ são
+decisões tomadas sem o usuário e devem ser conferidas.
+
+1. **`is_paid` das parcelas futuras de cartão: `true`.** Vale §4: toda transação de cartão
+   nasce com `is_paid = true`, como em `createInstallments`. "Prevista" é a definição de §4
+   (sem `source_external_id`, gerada pelo Bill), não `is_paid = false`.
+2. **Data das parcelas k > 1 _(escolha do construtor, a confirmar com dados reais)_.** A
+   normalização expõe uma `effective_date`: igual a `date`, exceto quando o emissor repete a
+   data da compra (`date` = `purchaseDate` com `installmentNumber > 1`). Nesse caso o corte e
+   o vínculo usam a data da parcela prevista no Bill (data da compra + k−1 meses), e o
+   vínculo **não sobrescreve a data** do Bill, só o valor. A primeira tarefa do plano
+   captura amostras reais de Itaú e Nubank (sem salvar payload bruto no repositório) para
+   confirmar qual caso ocorre; se nenhum emissor repetir a data, a exceção some.
+3. **Renovação do consentimento _(escolha do construtor)_.** Ao herdar a resolução, a
+   transação do Bill recebe o novo `source_external_id`: é só o vínculo de identificação, sem
+   mudar valor, data, descrição ou categoria, e o usuário já decidiu aquele item. Entradas
+   `superseded` não contam para `missing`. Enquanto o item estiver `LOGIN_ERROR` ou
+   `USER_AUTHORIZATION_EXPIRED`, a regra de `missing_count` fica suspensa para as entradas
+   dele, para não encher "Sumiram do banco" logo após a renovação.
+4. **Datas do Pluggy _(escolha do construtor, a confirmar com dados reais)_.** Valor com
+   horário exatamente `00:00:00Z` é tratado como data de calendário (sem deslocar); qualquer
+   outro horário converte de UTC para GMT-3. O normalizador tem testes para os dois casos e a
+   mesma tarefa de amostragem do item 2 confirma.
 
 ## Deixado para quem construir
 
