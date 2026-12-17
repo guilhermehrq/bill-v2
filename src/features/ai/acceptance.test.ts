@@ -106,7 +106,7 @@ describe("aceite: caso real de dezembro/2026", () => {
 
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.summary.appTotalCents - r.summary.statementTotalCents).toBe(50592);
+    expect(r.summary.appTotalCents - (r.summary.statementTotalCents ?? 0)).toBe(50592);
     expect(asc(seen!.match.onlyPdf.map((l) => l.amountCents))).toEqual(asc(PDF_ONLY));
     expect(asc(seen!.match.onlyApp.map((t) => t.amountCents))).toEqual(asc(APP_ONLY));
     expect(r.summary.operations).toHaveLength(0);

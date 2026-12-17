@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.133",
+    "@ai-sdk/react": "^4.0.207",
     "@base-ui/react": "^1.4.1",
     "@dinero.js/currencies": "^2.0.0-alpha.14",
     "@hookform/resolvers": "^3.10.0",

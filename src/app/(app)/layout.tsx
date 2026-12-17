@@ -1,4 +1,6 @@
 import { redirect } from "next/navigation";
+import { getAiConfig } from "@/features/ai/config";
+import { ChatDrawer } from "@/features/ai/components/chat-drawer";
 import { listFormCardOptions } from "@/features/cards/queries";
 import { BottomNav } from "@/features/nav/bottom-nav";
 import { KeyboardShortcuts } from "@/features/nav/keyboard-shortcuts";
@@ -29,6 +31,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     getUserSettings(user.id),
   ]);
 
+  const ai = getAiConfig();
+
   const notifications = await loadNotifications(user.id, {
     notificationsLastSeenAt: settings.notificationsLastSeenAt,
     budgetAlertThresholds: settings.budgetAlertThresholds,
@@ -51,6 +55,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </main>
       <BottomNav />
       <TransactionDrawer accounts={accounts} cards={cards} categories={categories} />
+      <ChatDrawer
+        aiEnabled={ai.enabled}
+        billingEnabled={ai.billingEnabled}
+        cards={cards}
+        categoryOptions={categories.map((c) => ({
+          id: c.id,
+          name: c.parentName ? `${c.parentName} › ${c.name}` : c.name,
+        }))}
+      />
       <ThemeApplier theme={settings.theme} />
       <KeyboardShortcuts />
     </div>

@@ -9,6 +9,24 @@ vi.mock("@/features/cards/invoice-queries", () => ({
   listInvoicesForCard: vi.fn(async () => []),
 }));
 
+const listCards = vi.fn();
+const listAccounts = vi.fn();
+const listCategories = vi.fn();
+const budgetsOverview = vi.fn();
+vi.mock("@/features/cards/queries", () => ({
+  listFormCardOptions: (...a: unknown[]) => listCards(...a),
+}));
+vi.mock("@/features/transactions/queries", () => ({
+  listFormAccountOptions: (...a: unknown[]) => listAccounts(...a),
+  listFormCategoryOptions: (...a: unknown[]) => listCategories(...a),
+}));
+vi.mock("@/features/budgets/queries", () => ({
+  loadBudgetsOverview: (...a: unknown[]) => budgetsOverview(...a),
+}));
+vi.mock("@/features/settings/queries", () => ({
+  getUserSettings: async () => ({ creditCardReportMode: "invoice_due_date" }),
+}));
+
 import { buildReadTools } from "./read-tools";
 
 type Exec = (input: unknown, opts?: unknown) => Promise<unknown>;
@@ -77,5 +95,102 @@ describe("buildReadTools", () => {
     expect(out.categorias.find((c) => c.nome === "Lazer")?.totalCents).toBe(2000);
     expect(out.categorias.reduce((a, c) => a + c.totalCents, 0)).toBe(4500);
     expect(search.mock.calls[0]?.[1]).toMatchObject({ invoiceIds: ["inv"] });
+  });
+
+  it("listarCartoes, listarContas e listarCategorias só expõem os campos listados", async () => {
+    listCards.mockResolvedValue([{ id: "c1", name: "Itaú Black", color: "#000" }]);
+    listAccounts.mockResolvedValue([{ id: "a1", name: "Conta Itaú", color: "#111" }]);
+    listCategories.mockResolvedValue([
+      {
+        id: "k1",
+        name: "Mercado",
+        type: "expense",
+        parentName: "Alimentação",
+        color: "#222",
+        icon: "x",
+        parentColor: null,
+        parentIcon: null,
+      },
+    ]);
+    const tools = buildReadTools("dono");
+    expect(await run(tools, "listarCartoes", {})).toEqual({
+      cartoes: [{ id: "c1", nome: "Itaú Black" }],
+    });
+    expect(await run(tools, "listarContas", {})).toEqual({
+      contas: [{ id: "a1", nome: "Conta Itaú" }],
+    });
+    expect(await run(tools, "listarCategorias", {})).toEqual({
+      categorias: [{ id: "k1", nome: "Mercado", tipo: "expense", pai: "Alimentação" }],
+    });
+    expect(listCards).toHaveBeenCalledWith("dono");
+    expect(listAccounts).toHaveBeenCalledWith("dono");
+    expect(listCategories).toHaveBeenCalledWith("dono");
+  });
+
+  it("orcamentoDoMes normaliza AAAA-MM e usa o userId da closure", async () => {
+    budgetsOverview.mockResolvedValue({
+      budgets: [
+        { categoryName: "Mercado", amountCents: 80000, spentCents: 50000 },
+        { categoryName: "Lazer", amountCents: 20000, spentCents: 25000 },
+      ],
+      totalBudgetedCents: 100000,
+      totalSpentCents: 75000,
+    });
+    const tools = buildReadTools("dono");
+    const out = await run(tools, "orcamentoDoMes", { mes: "2026-12", userId: "invasor" });
+    expect(budgetsOverview.mock.calls[0]?.[0]).toBe("dono");
+    expect(budgetsOverview.mock.calls[0]?.[1]).toBe("2026-12-01");
+    expect(out).toEqual({
+      itens: [
+        { nome: "Mercado", orcadoCents: 80000, gastoCents: 50000 },
+        { nome: "Lazer", orcadoCents: 20000, gastoCents: 25000 },
+      ],
+      totalOrcadoCents: 100000,
+      totalGastoCents: 75000,
+    });
+  });
+
+  it("totaisPorPeriodo soma por categoria, ignora transferências e fecha com o total", async () => {
+    search.mockResolvedValue({
+      items: [
+        item("t1", 1000, [{ id: "k1", name: "Mercado", amountCents: 1000 }]),
+        { ...item("t2", 400, [{ id: "k2", name: "Salário", amountCents: 400 }]), type: "income" },
+        { ...item("t3", 9999, []), type: "transfer" },
+      ],
+      hasMore: false,
+      total: 3,
+    });
+    const tools = buildReadTools("dono");
+    const out = (await run(tools, "totaisPorPeriodo", {
+      from: "2026-11-01",
+      to: "2026-11-30",
+    })) as {
+      totalCents: number;
+      categorias: { nome: string; totalCents: number }[];
+      truncado: boolean;
+    };
+    expect(out.totalCents).toBe(600);
+    expect(out.categorias).toEqual([
+      { nome: "Mercado", totalCents: 1000 },
+      { nome: "Salário", totalCents: -400 },
+    ]);
+    expect(out.categorias.reduce((a, c) => a + c.totalCents, 0)).toBe(out.totalCents);
+    expect(out.truncado).toBe(false);
+    expect(search.mock.calls.every((c) => c[0] === "dono")).toBe(true);
+  });
+
+  it("totaisPorPeriodo marca truncado acima de 2500 lançamentos", async () => {
+    search.mockImplementation(async () => ({
+      items: Array.from({ length: 100 }, (_, i) => item(`t${i}`, 100, [])),
+      hasMore: true,
+      total: 99999,
+    }));
+    const tools = buildReadTools("dono");
+    const out = (await run(tools, "totaisPorPeriodo", {
+      from: "2026-01-01",
+      to: "2026-12-31",
+    })) as { totalCents: number; truncado: boolean };
+    expect(out.truncado).toBe(true);
+    expect(out.totalCents).toBe(2500 * 100);
   });
 });

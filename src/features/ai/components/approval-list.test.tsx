@@ -149,4 +149,16 @@ describe("ApprovalList", () => {
     expect(screen.getByText(/R\$\s*955,59/)).toBeInTheDocument(); // 100000 - 4441
     expect(screen.getByText(/R\$\s*950,00/)).toBeInTheDocument(); // banco
   });
+
+  it('sem total do banco não mostra o trecho "banco"', () => {
+    render(
+      <ApprovalList
+        summary={{ ...summary([normalDelete]), statementTotalCents: null }}
+        proposalId="p1"
+        categoryOptions={[]}
+        onApplied={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/banco/i)).not.toBeInTheDocument();
+  });
 });
