@@ -126,7 +126,10 @@ O botão **Assistente** (canto da tela, em qualquer página) abre um chat. Você
   - Faturas de cartão: apagar, alterar e criar lançamentos (`propor_fatura`).
   - Contas: lançar despesa ou receita, alterar, apagar e criar transferência (`propor_conta`). Datas de mês anterior ao corrente vêm desmarcadas como "Mês já fechado" e pedem segundo aceite.
   - Não mexe, pelo chat, em transferência já criada, parcelamento, recorrência ou lançamento com vínculo de reembolso (nesses casos o assistente avisa que é manual).
-  - Orçamentos, recorrências e metas entram em seguida, um domínio por vez.
+  - Orçamentos: definir o orçado de uma categoria de despesa num mês e copiar os orçamentos de um mês para outro (`propor_orcamento`; o que já existe no mês de destino não é sobrescrito).
+  - Metas: aporte manual em meta sem conta vinculada (`propor_meta`; meta ligada a conta tem o progresso calculado pelo saldo).
+  - Recorrências: criar (conta ou cartão), alterar descrição, valor, data final ou dia do mês, e pausar ou reativar (`propor_recorrencia`). Ao aprovar uma recorrência nova, os lançamentos dos próximos 30 dias são gerados na hora.
+  - O chat nunca cria nem edita categorias: se faltar uma, ele pede para você criá-la na tela de categorias.
 - **Fora do chat, de propósito:** apagar ou mesclar conta, cartão e categoria; criar ou editar categorias; login, perfil, configurações e notificações.
 - **Anexar PDF** no chat usa o mesmo fluxo do botão da fatura e consome a cota de PDF.
 - **Limites:** 30 mensagens de histórico, 4000 caracteres por mensagem, 5 passos de ferramenta por resposta e cota diária `AI_DAILY_CHAT_LIMIT` (padrão 100). A conversa **não é guardada**: some ao recarregar a página.
