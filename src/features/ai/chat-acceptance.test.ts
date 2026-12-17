@@ -1,0 +1,177 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatProposalPayload } from "./domains/types";
+
+const U = "11111111-1111-4111-8111-111111111111";
+const CARD = "22222222-2222-4222-8222-222222222222";
+const INV = "33333333-3333-4333-8333-333333333333";
+const TX_OK = "55555555-5555-4555-8555-555555555551";
+const TX_OTHER_CARD = "55555555-5555-4555-8555-555555555599";
+
+const search = vi.fn();
+const createAction = vi.fn();
+const updateAction = vi.fn();
+const deleteAction = vi.fn();
+
+// Proposta em memória: salvar, carregar, reservar, recusar.
+const store = {
+  payload: null as ChatProposalPayload | null,
+  status: "pending",
+  applied: new Set<string>(),
+};
+
+vi.mock("@/features/transactions/list-queries", () => ({
+  searchTransactions: (...a: unknown[]) => search(...a),
+}));
+vi.mock("@/features/cards/invoice-queries", () => ({
+  listInvoicesForCard: async () => [
+    { id: INV, referenceMonth: "2026-12-01", totalCents: 1000, paidCents: 0, status: "current" },
+  ],
+  getInvoiceByMonth: async () => ({
+    id: INV,
+    cardId: CARD,
+    referenceMonth: "2026-12-01",
+    dueDate: "2026-12-09",
+    cardClosingDay: 2,
+    status: "current",
+    totalCents: 1000,
+    paidCents: 0,
+  }),
+}));
+vi.mock("@/features/transactions/actions", () => ({
+  createTransactionAction: (...a: unknown[]) => createAction(...a),
+  updateTransactionAction: (...a: unknown[]) => updateAction(...a),
+  deleteTransactionAction: (...a: unknown[]) => deleteAction(...a),
+}));
+vi.mock("./apply-queries", () => ({
+  loadCurrentTransaction: async (_u: string, id: string) =>
+    id === TX_OK
+      ? {
+          id,
+          type: "expense",
+          description: "Mercado",
+          amountCents: 1000,
+          date: "2026-11-05",
+          invoiceId: INV,
+          installmentNumber: null,
+          installmentTotal: null,
+          childCount: 0,
+          categories: [],
+        }
+      : null,
+  loadInvoiceCard: async () => ({ creditCardId: CARD }),
+  loadInvoiceStatus: async () => "current",
+}));
+vi.mock("./installment-row", () => ({ insertInstallmentRow: vi.fn() }));
+vi.mock("./proposals", () => ({
+  saveProposal: async (_u: string, _k: string, payload: ChatProposalPayload) => {
+    store.payload = payload;
+    return { id: "p1", expiresAt: new Date() };
+  },
+  loadProposal: async () =>
+    store.payload
+      ? {
+          id: "p1",
+          status: store.status,
+          expiresAt: new Date(Date.now() + 3_600_000),
+          payload: { ...store.payload, applied: [...store.applied] },
+        }
+      : null,
+  isExpired: (p: { status: string }) => p.status !== "pending",
+  appliedOperationIds: (p: { applied?: string[] }) => new Set(p.applied ?? []),
+  reserveOperation: async (_u: string, _p: string, op: string) => {
+    if (store.applied.has(op)) return false;
+    store.applied.add(op);
+    return true;
+  },
+  releaseOperation: async (_u: string, _p: string, op: string) => void store.applied.delete(op),
+  rejectProposal: async () => {
+    if (store.status !== "pending") return false;
+    store.status = "rejected";
+    return true;
+  },
+}));
+// As ferramentas de leitura extras tocam o banco; aqui só importa `buscarTransacoes`.
+vi.mock("@/features/cards/queries", () => ({ listFormCardOptions: vi.fn() }));
+vi.mock("@/features/transactions/queries", () => ({
+  listFormAccountOptions: vi.fn(),
+  listFormCategoryOptions: vi.fn(),
+}));
+vi.mock("@/features/budgets/queries", () => ({ loadBudgetsOverview: vi.fn() }));
+vi.mock("@/features/settings/queries", () => ({ getUserSettings: vi.fn() }));
+
+import { applyChatProposal } from "./apply-chat";
+import { buildChatTools } from "./chat-tools";
+import { rejectProposal } from "./proposals";
+
+type Exec = (input: unknown, opts?: unknown) => Promise<unknown>;
+const run = (name: string, input: unknown) =>
+  (buildChatTools(U)[name] as unknown as { execute: Exec }).execute(input, {});
+
+const row = {
+  id: TX_OK,
+  description: "Mercado",
+  amountCents: 1000,
+  type: "expense" as const,
+  date: "2026-11-05",
+  installmentNumber: null,
+  installmentTotal: null,
+  categories: [],
+};
+
+const evidence = { reason: "duplicado", evidence: "linha 3" };
+const proposeInput = {
+  cardId: CARD,
+  invoiceId: INV,
+  operations: [
+    { id: "ok", type: "delete", transactionId: TX_OK, ...evidence },
+    { id: "alheio", type: "delete", transactionId: TX_OTHER_CARD, ...evidence },
+  ],
+};
+
+describe("aceite do chat", () => {
+  beforeEach(() => {
+    for (const m of [search, createAction, updateAction, deleteAction]) m.mockReset();
+    store.payload = null;
+    store.status = "pending";
+    store.applied = new Set();
+    search.mockResolvedValue({ items: [row], hasMore: false, total: 1 });
+    deleteAction.mockResolvedValue({ ok: true });
+  });
+
+  it("pergunta → ferramenta de leitura consulta só o userId da sessão", async () => {
+    await run("buscarTransacoes", { invoiceId: INV, userId: "invasor" });
+    expect(search).toHaveBeenCalled();
+    expect(search.mock.calls.every((c) => c[0] === U)).toBe(true);
+  });
+
+  it("pedido de ajuste salva só a operação válida, anota o descarte e não escreve nada", async () => {
+    const out = (await run("propor_fatura", proposeInput)) as {
+      ok: boolean;
+      proposal: ChatProposalPayload;
+    };
+    expect(out.ok).toBe(true);
+    expect(out.proposal.items.map((i) => i.id)).toEqual(["ok"]);
+    expect(out.proposal.notes.join(" ")).toContain("alheio");
+    expect(store.payload?.items).toHaveLength(1);
+    for (const m of [createAction, updateAction, deleteAction]) expect(m).not.toHaveBeenCalled();
+  });
+
+  it("aprovar aplica só o item escolhido, uma única vez", async () => {
+    await run("propor_fatura", proposeInput);
+    const sel = [{ itemId: "ok", confirmRisk: false }];
+    const first = await applyChatProposal(U, "p1", sel);
+    const second = await applyChatProposal(U, "p1", sel);
+    expect(first.results).toEqual([{ itemId: "ok", ok: true }]);
+    expect(second.results[0]).toMatchObject({ ok: false, error: "Já aplicada anteriormente" });
+    expect(deleteAction).toHaveBeenCalledTimes(1);
+    expect(deleteAction).toHaveBeenCalledWith(TX_OK);
+  });
+
+  it("recusar impede aplicar depois", async () => {
+    await run("propor_fatura", proposeInput);
+    expect(await rejectProposal(U, "p1")).toBe(true);
+    const r = await applyChatProposal(U, "p1", [{ itemId: "ok", confirmRisk: false }]);
+    expect(r).toEqual({ results: [], error: "Proposta expirada ou recusada" });
+    expect(deleteAction).not.toHaveBeenCalled();
+  });
+});

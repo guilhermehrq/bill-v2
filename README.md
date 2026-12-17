@@ -117,6 +117,17 @@ Na fatura do cartão, o botão **Conferir com o PDF** compara o PDF do banco com
 - **Banco:** a feature usa as tabelas `ai_proposals` e `ai_usage` (migração `0013`, com RLS). Aplique com `pnpm db:migrate` antes de usar.
 - **Testes:** `pnpm vitest run src/features/ai src/app/api/ai` (o teste de aceite usa o caso real de dezembro/2026 com o Gemini simulado).
 
+### Chat do assistente
+
+O botão **Assistente** (canto da tela, em qualquer página) abre um chat. Você pergunta ("por que a fatura de dezembro subiu?", "quanto gastei com mercado em novembro?") e a IA consulta os seus dados por ferramentas **somente de leitura**.
+
+- **A IA só propõe, nunca executa.** Quando você pede um ajuste, a proposta aparece **na própria conversa** como um cartão com os itens ("antes → depois"), **Aprovar** e **Recusar**. Itens de risco (fatura paga, parcial ou fechada) vêm desmarcados e pedem um segundo aceite. O resultado da sua decisão volta para o chat e o assistente continua a partir dele.
+- **O que o chat propõe hoje:** apagar, alterar e criar lançamentos de uma fatura de cartão (`propor_fatura`). Contas, transferências, orçamentos, recorrências e metas entram em seguida, um domínio por vez.
+- **Fora do chat, de propósito:** apagar ou mesclar conta, cartão e categoria; criar ou editar categorias; login, perfil, configurações e notificações.
+- **Anexar PDF** no chat usa o mesmo fluxo do botão da fatura e consome a cota de PDF.
+- **Limites:** 30 mensagens de histórico, 4000 caracteres por mensagem, 5 passos de ferramenta por resposta e cota diária `AI_DAILY_CHAT_LIMIT` (padrão 100). A conversa **não é guardada**: some ao recarregar a página.
+- **Faturamento:** o chat envia lançamentos reais ao Gemini, então também fica bloqueado enquanto `GEMINI_BILLING_ENABLED` não for `true`.
+
 ## Convenções do projeto
 
 Seguindo prompt §11:
