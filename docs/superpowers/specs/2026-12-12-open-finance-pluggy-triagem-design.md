@@ -382,9 +382,11 @@ vistas, editadas e apagadas numa lista simples na tela de conexões.
   - Entrada com parcela `k > 1` sem vínculo, típica de compra anterior ao corte: sugere criar
     só essa parcela e oferece "criar também as parcelas k+1..N como previstas". A parcela
     mais antiga criada no Bill vira a "pai" (`installment_of_id`) das seguintes. Atenção:
-    o trigger `fn_set_purchase_date` sobrescreve `purchase_date` com `date` em linha sem
-    pai, então guardar a data de compra que o banco mandou exige ajustar o trigger ou
-    gravar a data depois.
+    o trigger `fn_set_purchase_date` roda só em `BEFORE INSERT` e grava `purchase_date =
+date` em linha sem pai. Como não roda em UPDATE, o caminho é: criar a parcela mais
+    antiga, corrigir `purchase_date` para a data de compra que o banco mandou **com um
+    UPDATE logo em seguida**, e só então criar as seguintes com `installment_of_id`
+    apontando para ela (elas herdam o valor corrigido). Não é preciso alterar o trigger.
 - **Rendimento, tarifa e IOF.** Não têm tratamento especial: passam pelo histórico como
   qualquer outra entrada.
 
@@ -441,8 +443,10 @@ como estão:
 - todas exigem a sessão do Supabase (`requireUserId`), e o cron não tem sessão.
 
 O caminho é extrair o núcleo de cada ação numa função interna que recebe `userId` e devolve
-os ids criados, deixando a ação de servidor como casca. A Etapa 1 da IA já fez isso para
-`buildStoredOperations`. A triagem chama o núcleo. O cron **só lê e grava
+os ids criados, deixando a ação de servidor como casca. Essa extração é **trabalho novo deste projeto**: a
+Etapa 1 da IA tem `applyOperations` e `risk.ts` (branch `feat/assistente-ia-gemini`, ainda
+não mergeada), mas não um núcleo com `userId` para as ações de transação, e
+`buildStoredOperations` só existe nos planos das Etapas 2 e 3. A triagem chama o núcleo. O cron **só lê e grava
 `bank_entries`**: nunca cria transação, então não precisa de sessão para isso.
 
 ### 9. Segurança
@@ -485,6 +489,16 @@ os ids criados, deixando a ação de servidor como casca. A Etapa 1 da IA já fe
 - **Webhooks do Pluggy**, se surgir motivo para algo além de uma vez por dia.
 - **Importação de OFX e CSV** entrando na mesma caixa de entrada, com a mesma análise.
 - **Chat (Etapa 2)** podendo consultar e explicar a caixa de entrada.
+
+## Dependências
+
+- **Etapa 1 da IA (`feat/assistente-ia-gemini`, 24 commits à frente da `main`, não
+  mergeada).** A §7 reaproveita a regra de risco de fatura (`ai/risk.ts`:
+  `classifyInvoiceRisk`, `invoiceEffect`) e o padrão de `invoiceId` explícito de
+  `applyOperations`. Esta spec **assume a Etapa 1 mergeada em `main`** antes de começar. Se
+  não for, a triagem precisa trazer a própria versão da regra, e as duas divergem.
+- As Etapas 2 e 3 da IA **não** são pré-requisito.
+- Specs de comprometimento e de cartões: ainda não escritas; esta spec não depende delas.
 
 ## Deixado para quem construir
 
