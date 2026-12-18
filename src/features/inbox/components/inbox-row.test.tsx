@@ -13,6 +13,7 @@ vi.mock("../actions", () => ({
   payInvoiceEntryAction: vi.fn(),
   ignoreAction: vi.fn(),
 }));
+vi.mock("../rules-actions", () => ({ saveRuleAction: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const cands = [
