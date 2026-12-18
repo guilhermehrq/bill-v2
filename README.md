@@ -135,6 +135,20 @@ O botão **Assistente** (canto da tela, em qualquer página) abre um chat. Você
 - **Limites:** 30 mensagens de histórico, 4000 caracteres por mensagem, 5 passos de ferramenta por resposta e cota diária `AI_DAILY_CHAT_LIMIT` (padrão 100). A conversa **não é guardada**: some ao recarregar a página.
 - **Faturamento:** o chat envia lançamentos reais ao Gemini, então também fica bloqueado enquanto `GEMINI_BILLING_ENABLED` não for `true`.
 
+## Open Finance (Pluggy)
+
+Importa os lançamentos dos seus bancos pelo **Meu Pluggy** (Open Finance) para a **Caixa de entrada** (`/importar`). **Nada vira lançamento sozinho:** cada entrada espera você vincular a um lançamento existente, criar, registrar transferência ou pagamento de fatura, ou ignorar. É de uso pessoal: só o usuário em `PLUGGY_ALLOWED_USER_ID` vê a função.
+
+- **Variáveis:** `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` (aplicação em <https://dashboard.pluggy.ai>) e `PLUGGY_ALLOWED_USER_ID` (uuid do seu usuário no Bill). `CRON_SECRET` protege o cron. As credenciais são lidas de `process.env` sob demanda (nenhuma é exigida na importação nem no CI) e nunca vão ao navegador nem aos logs.
+- **Como obter o `itemId`:** conecte o banco em <https://meu.pluggy.ai>, abra a conexão e copie o `itemId` da URL. Em **Configurações → Conexões bancárias**, cole o `itemId`, mapeie cada conta/cartão do Pluggy para uma conta/cartão do Bill e informe a **data de corte** (nada anterior a ela é importado).
+- **O que o cron faz:** `GET /api/cron/bank-sync` (Vercel Cron, com `Authorization: Bearer $CRON_SECRET`) busca transações novas, detecta o que **mudou** e o que **sumiu** do banco, e prepara a sugestão de cada entrada. Janela: `createdAtFrom` = última busca − 2 dias; `dateFrom` = o maior entre a data de corte e 45 dias atrás. "Buscar agora" na tela faz o mesmo na hora.
+- **O que o cron não faz:** não cria, altera nem apaga lançamentos do Bill. Mudanças do banco em algo já resolvido aparecem em **Alterados pelo banco**; o que sumiu aparece em **Sumiram do banco**. Você decide, e só apagar exige confirmação.
+- **Aprovar em lote:** só entra o que tem confiança alta, sem diferença de valor ou data e sem fatura paga, parcial ou vencida. Pagamento de fatura, estorno e parcela avulsa ficam para revisão individual.
+- **Regras "aplicar sempre":** ao criar mudando o nome ou a categoria sugeridos, o Bill oferece guardar a regra para aquela descrição. Edite ou exclua em **Configurações → Conexões bancárias**.
+- **Renovação anual:** o consentimento do Open Finance vence em até 12 meses. A partir de 30 dias antes aparece um aviso; renove pelo Meu Pluggy e confirme em **Conexões bancárias** (se o `itemId` mudar, o Bill pede para reconfirmar o mapeamento).
+- **Banco:** migração `0014` (`bank_connections`, `bank_entries`, `description_rules`). `bank_connections` e `bank_entries` não têm acesso para o papel `authenticated` (só o servidor lê), e `description_rules` tem RLS por dono. Aplique com `pnpm db:migrate` antes de usar.
+- **Testes:** `pnpm vitest run src/features/bank-sync src/features/inbox`. `tests/rls.test.ts` cobre as tabelas novas, mas é pulado sem credenciais reais do Supabase.
+
 ## Convenções do projeto
 
 Seguindo prompt §11:

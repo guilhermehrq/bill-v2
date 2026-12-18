@@ -86,6 +86,77 @@ describeIfReal("RLS — accounts isolation between tenants", () => {
     expect(bSees ?? []).toHaveLength(0);
   });
 
+  // Open Finance (Pluggy): bank_connections e bank_entries são só do servidor (sem GRANT ao
+  // authenticated); description_rules é do dono, com RLS.
+  it("authenticated não lê bank_entries nem bank_connections, nem as próprias linhas", async () => {
+    const { data: conn, error: connErr } = await ctx.admin
+      .from("bank_connections")
+      .insert({
+        user_id: ctx.userA.id,
+        pluggy_item_id: `item-${Date.now()}`,
+        connector_name: "Teste",
+        status: "active",
+      })
+      .select("id")
+      .single();
+    expect(connErr).toBeNull();
+
+    const { data: ownConns, error: e1 } = await ctx.userA.client
+      .from("bank_connections")
+      .select("id");
+    expect(e1 !== null || (ownConns ?? []).length === 0).toBe(true);
+
+    const { data: ownEntries, error: e2 } = await ctx.userA.client
+      .from("bank_entries")
+      .select("id");
+    expect(e2 !== null || (ownEntries ?? []).length === 0).toBe(true);
+
+    const { error: writeErr } = await ctx.userA.client
+      .from("bank_entries")
+      .insert({ user_id: ctx.userA.id, connection_id: conn?.id });
+    expect(writeErr).not.toBeNull();
+  });
+
+  it("o admin escreve em bank_entries (caminho do cron)", async () => {
+    const { data: conn } = await ctx.admin
+      .from("bank_connections")
+      .select("id")
+      .eq("user_id", ctx.userA.id)
+      .limit(1)
+      .single();
+    expect(conn?.id).toBeTruthy();
+    // Sem conta/cartão a linha viola o CHECK de destino: o erro prova que o admin chegou à tabela
+    // (um erro de permissão teria outro código, 42501).
+    const { error } = await ctx.admin
+      .from("bank_entries")
+      .insert({ user_id: ctx.userA.id, connection_id: conn!.id });
+    expect(error?.code).not.toBe("42501");
+  });
+
+  it("description_rules: cada usuário lê e escreve as próprias e não vê as do outro", async () => {
+    const { error: a } = await ctx.userA.client
+      .from("description_rules")
+      .insert({ match_key: "padaria a", match_type: "exact", display_name: "Padaria A" });
+    expect(a).toBeNull();
+    const { error: b } = await ctx.userB.client
+      .from("description_rules")
+      .insert({ match_key: "padaria b", match_type: "exact", display_name: "Padaria B" });
+    expect(b).toBeNull();
+
+    const { data: aSees } = await ctx.userA.client.from("description_rules").select("match_key");
+    const keys = (aSees ?? []).map((r: { match_key: string }) => r.match_key);
+    expect(keys).toContain("padaria a");
+    expect(keys).not.toContain("padaria b");
+
+    const { error: forged } = await ctx.userA.client.from("description_rules").insert({
+      match_key: "forjada",
+      match_type: "exact",
+      display_name: "x",
+      user_id: ctx.userB.id,
+    });
+    expect(forged).not.toBeNull();
+  });
+
   it("anon client sees nothing", async () => {
     const anon = createClient(supabaseUrl!, anonKey!, {
       auth: { persistSession: false },
