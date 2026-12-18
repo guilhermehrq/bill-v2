@@ -93,8 +93,8 @@ describeIfReal("RLS — accounts isolation between tenants", () => {
       .from("bank_connections")
       .insert({
         user_id: ctx.userA.id,
-        pluggy_item_id: `item-${Date.now()}`,
-        connector_name: "Teste",
+        external_item_id: `item-${Date.now()}`,
+        institution_name: "Teste",
         status: "active",
       })
       .select("id")
