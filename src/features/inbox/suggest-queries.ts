@@ -15,6 +15,7 @@ export const dbSuggestDeps: SuggestDeps = {
       .from(descriptionRules)
       .where(eq(descriptionRules.userId, userId));
     return rows.map((r) => ({
+      id: r.id,
       matchKey: r.matchKey,
       matchType: r.matchType as "exact" | "contains",
       displayName: r.displayName,

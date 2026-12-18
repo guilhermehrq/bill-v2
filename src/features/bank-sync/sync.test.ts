@@ -103,6 +103,13 @@ class FakeStore implements SyncStore {
       (r) => r.mappingId === mappingId && r.status !== "superseded" && r.effectiveDate >= dateFrom,
     );
   }
+  async listPendingWithoutSuggestion(connectionId: string) {
+    return this.rows
+      .filter(
+        (r) => r.connectionId === connectionId && r.status === "pending" && r.suggestion === null,
+      )
+      .map((r) => ({ id: r.id }));
+  }
   async saveConnectionState(_id: string, patch: Partial<BankConnectionRow>) {
     Object.assign(this.conn, patch);
   }
@@ -300,6 +307,33 @@ describe("syncConnection", () => {
     const client = makeClient([ptx("a")]);
     await run(client);
     expect(client.listTransactions).not.toHaveBeenCalled();
+  });
+});
+
+describe("análise depois do sync", () => {
+  it("chama analyze com as entradas novas", async () => {
+    const analyze = vi.fn(async () => undefined);
+    await syncConnection("c1", {
+      store,
+      client: makeClient([ptx("a"), ptx("b", { amount: 20 })]),
+      now: NOW,
+      analyze,
+    });
+    expect(analyze).toHaveBeenCalledOnce();
+    expect(analyze).toHaveBeenCalledWith(U, expect.arrayContaining(store.rows.map((r) => r.id)));
+  });
+  it("falha da análise não derruba o sync", async () => {
+    const analyze = vi.fn(async () => {
+      throw new Error("x");
+    });
+    const s = await syncConnection("c1", {
+      store,
+      client: makeClient([ptx("a")]),
+      now: NOW,
+      analyze,
+    });
+    expect(s.status).toBe("ok");
+    expect(store.conn.lastSyncAt).toEqual(NOW);
   });
 });
 

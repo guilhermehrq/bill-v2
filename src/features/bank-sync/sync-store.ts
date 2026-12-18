@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bankConnections,
@@ -46,6 +46,8 @@ export interface SyncStore {
   markSuperseded(oldId: string, newId: string): Promise<void>;
   relinkTransaction(transactionId: string, newExternalId: string): Promise<void>;
   listWindowEntries(mappingId: string, dateFrom: string): Promise<BankEntryRow[]>;
+  // Pendentes ainda sem sugestão (ex.: entradas futuras cuja data chegou).
+  listPendingWithoutSuggestion(connectionId: string): Promise<{ id: string }[]>;
   saveConnectionState(connectionId: string, patch: Partial<BankConnectionRow>): Promise<void>;
   createImportRecord(userId: string, filename: string): Promise<string>;
   finishImportRecord(id: string, counts: ImportCounts): Promise<void>;
@@ -143,6 +145,18 @@ export function createDbSyncStore(): SyncStore {
             eq(bankEntries.mappingId, mappingId),
             ne(bankEntries.status, "superseded"),
             gte(bankEntries.effectiveDate, dateFrom),
+          ),
+        );
+    },
+    async listPendingWithoutSuggestion(connectionId) {
+      return db
+        .select({ id: bankEntries.id })
+        .from(bankEntries)
+        .where(
+          and(
+            eq(bankEntries.connectionId, connectionId),
+            eq(bankEntries.status, "pending"),
+            isNull(bankEntries.suggestion),
           ),
         );
     },

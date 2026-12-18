@@ -6,9 +6,12 @@ export type NameSuggestion = {
   categoryId: string | null;
   confidence: "high" | "medium" | "low";
   origin: string;
+  /** id da regra do usuário que venceu (para contar `hits`) */
+  ruleId?: string;
 };
 
 export type RuleRow = {
+  id?: string;
   matchKey: string;
   matchType: "exact" | "contains";
   displayName: string;
@@ -91,6 +94,7 @@ export async function suggestName(input: {
       categoryId: rule.categoryId,
       confidence: "high",
       origin: `regra: ${rule.matchKey} → ${rule.displayName}`,
+      ...(rule.id ? { ruleId: rule.id } : {}),
     };
   }
 

@@ -21,6 +21,8 @@ export interface SyncDeps {
   store: SyncStore;
   client: PluggyClient;
   now?: Date;
+  // Análise das entradas novas ou refeitas (só grava sugestões na caixa).
+  analyze?: (userId: string, entryIds: string[]) => Promise<void>;
 }
 
 const EXPIRED_ITEM_STATUSES = new Set(["LOGIN_ERROR", "USER_AUTHORIZATION_EXPIRED"]);
@@ -76,8 +78,9 @@ async function syncMapping(
   conn: BankConnectionRow,
   m: MappingRow,
   item: { status: string },
-  deps: Required<SyncDeps>,
+  deps: SyncDeps & { now: Date },
   sum: SyncSummary,
+  touched: string[],
 ): Promise<void> {
   const { store, client, now } = deps;
   const cutoff = m.cutoffDate ?? FAR_PAST;
@@ -123,7 +126,9 @@ async function syncMapping(
         sum.skippedBeforeCutoff++;
         break;
       case "insert":
-        await store.insertEntry({ ...entryValues(e, conn, m, tx), status: "pending" });
+        touched.push(
+          (await store.insertEntry({ ...entryValues(e, conn, m, tx), status: "pending" })).id,
+        );
         sum.inserted++;
         break;
       case "inherit": {
@@ -145,6 +150,7 @@ async function syncMapping(
         break;
       }
       case "refresh-pending":
+        touched.push(existing!.id);
         if (entryHash(e) !== existing!.lastPayloadHash) sum.refreshed++;
         await store.updateEntry(existing!.id, {
           date: e.date,
@@ -219,7 +225,7 @@ async function syncMapping(
 }
 
 export async function syncConnection(connectionId: string, deps: SyncDeps): Promise<SyncSummary> {
-  const full: Required<SyncDeps> = { ...deps, now: deps.now ?? new Date() };
+  const full = { ...deps, now: deps.now ?? new Date() };
   const { store, client, now } = full;
   const sum = emptySummary();
   const conn = await store.getConnection(connectionId);
@@ -247,14 +253,24 @@ export async function syncConnection(connectionId: string, deps: SyncDeps): Prom
     `${conn.institutionName} · ${ymd(now)}`,
   );
   let errors = 0;
+  const touched: string[] = [];
   for (const m of await store.listMappings(conn.id)) {
     if (m.targetType !== "account" && m.targetType !== "card") continue;
     try {
-      await syncMapping(conn, m, item, full, sum);
+      await syncMapping(conn, m, item, full, sum, touched);
     } catch (err) {
       errors++;
       sum.status = "error";
       await store.saveConnectionState(conn.id, { lastError: describe(err) });
+    }
+  }
+
+  if (deps.analyze) {
+    try {
+      const waiting = await store.listPendingWithoutSuggestion(conn.id);
+      await deps.analyze(conn.userId, [...new Set([...touched, ...waiting.map((w) => w.id)])]);
+    } catch {
+      // A análise é só uma dica: se falhar, as entradas seguem na caixa sem sugestão.
     }
   }
 
