@@ -865,7 +865,7 @@
         },
         "chk_bank_entries_status": {
           "name": "chk_bank_entries_status",
-          "value": "\"bank_entries\".\"status\" IN ('pending', 'linked', 'created', 'ignored', 'changed', 'missing', 'superseded')"
+          "value": "\"bank_entries\".\"status\" IN ('pending', 'resolving', 'linked', 'created', 'ignored', 'changed', 'missing', 'superseded')"
         }
       },
       "isRLSEnabled": false

@@ -56,7 +56,7 @@ CREATE TABLE "bank_entries" (
 	CONSTRAINT "chk_bank_entries_either_account_or_card" CHECK (("bank_entries"."account_id" IS NOT NULL) <> ("bank_entries"."credit_card_id" IS NOT NULL)),
 	CONSTRAINT "chk_bank_entries_direction" CHECK ("bank_entries"."direction" IN ('in', 'out')),
 	CONSTRAINT "chk_bank_entries_bank_status" CHECK ("bank_entries"."bank_status" IN ('PENDING', 'POSTED')),
-	CONSTRAINT "chk_bank_entries_status" CHECK ("bank_entries"."status" IN ('pending', 'linked', 'created', 'ignored', 'changed', 'missing', 'superseded'))
+	CONSTRAINT "chk_bank_entries_status" CHECK ("bank_entries"."status" IN ('pending', 'resolving', 'linked', 'created', 'ignored', 'changed', 'missing', 'superseded'))
 );
 --> statement-breakpoint
 CREATE TABLE "description_rules" (

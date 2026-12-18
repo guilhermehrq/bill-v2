@@ -50,7 +50,7 @@ export const bankEntries = pgTable(
     // PENDING | POSTED
     bankStatus: text("bank_status").notNull(),
     raw: jsonb().notNull(),
-    // pending | linked | created | ignored | changed | missing | superseded
+    // pending | resolving (transitório) | linked | created | ignored | changed | missing | superseded
     status: text().default("pending").notNull(),
     suggestion: jsonb(),
     resolvedTransactionId: uuid("resolved_transaction_id").references(() => transactions.id, {
@@ -81,7 +81,7 @@ export const bankEntries = pgTable(
     check("chk_bank_entries_bank_status", sql`${t.bankStatus} IN ('PENDING', 'POSTED')`),
     check(
       "chk_bank_entries_status",
-      sql`${t.status} IN ('pending', 'linked', 'created', 'ignored', 'changed', 'missing', 'superseded')`,
+      sql`${t.status} IN ('pending', 'resolving', 'linked', 'created', 'ignored', 'changed', 'missing', 'superseded')`,
     ),
   ],
 );
