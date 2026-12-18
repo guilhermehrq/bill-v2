@@ -14,6 +14,7 @@ import type {
 export const U = "11111111-1111-4111-8111-111111111111";
 export const OTHER = "99999999-9999-4999-8999-999999999999";
 export const ACC = "22222222-2222-4222-8222-222222222222";
+export const ACC2 = "22222222-2222-4222-8222-222222222223";
 export const CARD = "33333333-3333-4333-8333-333333333333";
 export const CAT = "44444444-4444-4444-8444-444444444444";
 
@@ -89,6 +90,8 @@ export function makeFake(init: {
   invoices?: (Omit<InvoiceInfo, "cardId"> & { cardId?: string })[];
   openInvoices?: (Omit<InvoiceInfo, "cardId"> & { cardId?: string })[];
   categories?: CategoryInfo[];
+  accounts?: string[];
+  manualPaymentId?: string | null;
 }) {
   const withCard = (i: Omit<InvoiceInfo, "cardId"> & { cardId?: string }): InvoiceInfo => ({
     cardId: CARD,
@@ -139,6 +142,12 @@ export function makeFake(init: {
     async findInvoice(_u, _c, ref) {
       return invoices.find((i) => i.referenceMonth === ref) ?? null;
     },
+    async getAccount(_u, id) {
+      return (init.accounts ?? [ACC, ACC2]).includes(id) ? { id } : null;
+    },
+    async findManualInvoicePayment() {
+      return init.manualPaymentId ?? null;
+    },
     async listOpenInvoices() {
       return open;
     },
@@ -153,6 +162,7 @@ export function makeFake(init: {
     ensureInvoice: ReturnType<typeof vi.fn>;
     createTransaction: ReturnType<typeof vi.fn>;
     createInstallments: ReturnType<typeof vi.fn>;
+    payInvoice: ReturnType<typeof vi.fn>;
     insertInstallmentRow: ReturnType<typeof vi.fn>;
     setPurchaseDate: ReturnType<typeof vi.fn>;
   } = {
@@ -163,6 +173,10 @@ export function makeFake(init: {
     createTransaction: vi.fn(async () => ({
       ok: true as const,
       data: { id: "new-1", ids: ["new-1"] },
+    })),
+    payInvoice: vi.fn(async () => ({
+      ok: true as const,
+      data: { ids: ["pay-1"], invoiceCardId: CARD },
     })),
     createInstallments: vi.fn(async (_u: string, p: { installmentTotal: number }) => ({
       ids: Array.from({ length: p.installmentTotal }, (_, i) => `p${i + 1}`),

@@ -2,10 +2,10 @@
 // `ResolveStore` (fake em memória nos testes); a implementação com `db` mora em `deps.ts` e só
 // é carregada quando nenhum `deps` é injetado.
 import type { BankEntryRow } from "@/db/schema";
-import type { ActionResult, TransactionExtra } from "@/features/transactions/core";
+import type { ActionResult, PayInvoiceInput, TransactionExtra } from "@/features/transactions/core";
 import type { InstallmentRowExtra, InstallmentRowInput } from "@/features/ai/installment-row";
 import type {
-  CreateIncomeOrExpenseInput,
+  CreateTransactionInput,
   DeleteScope,
   UpdateTransactionInput,
 } from "@/features/transactions/schemas";
@@ -62,6 +62,10 @@ export interface ResolveStore {
   findInvoice(userId: string, cardId: string, referenceMonth: string): Promise<InvoiceInfo | null>;
   /** Faturas do cartão ainda não quitadas, da mais antiga para a mais nova. */
   listOpenInvoices(userId: string, cardId: string): Promise<InvoiceInfo[]>;
+  /** `null` se a conta não é do usuário. */
+  getAccount(userId: string, accountId: string): Promise<{ id: string } | null>;
+  /** Pagamento de fatura lançado à mão (tag `pagamento-fatura`, sem origem bancária) que casa com a entrada. */
+  findManualInvoicePayment(userId: string, entry: BankEntryRow): Promise<string | null>;
   /** Só devolve as categorias que pertencem ao usuário. */
   getCategories(userId: string, ids: string[]): Promise<CategoryInfo[]>;
 }
@@ -77,9 +81,14 @@ export interface ResolveDeps {
   deleteTransaction(userId: string, id: string, scope?: DeleteScope): Promise<ActionResult>;
   createTransaction(
     userId: string,
-    input: CreateIncomeOrExpenseInput,
+    input: CreateTransactionInput,
     extra?: TransactionExtra,
   ): Promise<ActionResult<{ id: string; ids: string[] }>>;
+  payInvoice(
+    userId: string,
+    input: PayInvoiceInput,
+    extra?: Pick<TransactionExtra, "sourceExternalId" | "importId">,
+  ): Promise<ActionResult<{ ids: string[]; invoiceCardId: string }>>;
   createInstallments(
     userId: string,
     params: {

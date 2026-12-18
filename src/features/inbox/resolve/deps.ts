@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, between, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  accounts,
   bankConnections,
   bankEntries,
   categories,
@@ -17,6 +18,7 @@ import {
   createInstallmentsForUser,
   createTransactionForUser,
   deleteTransactionForUser,
+  payInvoiceForUser,
   updateTransactionForUser,
 } from "@/features/transactions/core";
 import type { InvoiceInfo, ResolveDeps, ResolveStore, TxRow } from "./context";
@@ -169,6 +171,36 @@ export function createDbResolveStore(): ResolveStore {
         ),
       );
     },
+    async getAccount(userId, accountId) {
+      const [a] = await db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+        .limit(1);
+      return a ?? null;
+    },
+    async findManualInvoicePayment(userId, entry) {
+      if (!entry.accountId) return null;
+      const shift = (days: number) =>
+        new Date(Date.parse(`${entry.effectiveDate}T00:00:00Z`) + days * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+      const [r] = await db
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.userId, userId),
+            eq(transactions.accountId, entry.accountId),
+            eq(transactions.amountCents, entry.amountCents),
+            isNull(transactions.sourceExternalId),
+            sql`'pagamento-fatura' = ANY(${transactions.tags})`,
+            between(transactions.date, shift(-5), shift(5)),
+          ),
+        )
+        .limit(1);
+      return r?.id ?? null;
+    },
     async getCategories(userId, ids) {
       if (ids.length === 0) return [];
       const rows = await db
@@ -195,6 +227,7 @@ export function createResolveDeps(): ResolveDeps {
     updateTransaction: updateTransactionForUser,
     deleteTransaction: deleteTransactionForUser,
     createTransaction: createTransactionForUser,
+    payInvoice: payInvoiceForUser,
     createInstallments: createInstallmentsForUser,
     insertInstallmentRow,
     async setPurchaseDate(userId, transactionId, purchaseDate) {
