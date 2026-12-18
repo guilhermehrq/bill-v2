@@ -533,3 +533,5 @@ decisões tomadas sem o usuário e devem ser conferidas.
 - O layout fino da caixa de entrada e da tela de conexões, seguindo os componentes atuais.
 - Onde ficam os módulos. Sugestão: `src/features/bank-sync/` (cliente Pluggy, sync e
   normalização) e `src/features/inbox/` (análise, ações e tela).
+
+**Resultado do spike (Task 1, 2026-12-18):** sem `PLUGGY_ITEM_IDS` no ambiente, não houve amostra real. As decisões 2 e 4 seguem como estão, com testes para os dois formatos; reexecutar `scripts/pluggy-sample.mjs` antes do primeiro sync real.
