@@ -13,7 +13,7 @@ export const descriptionRules = pgTable(
     matchType: text("match_type").notNull(),
     displayName: text("display_name").notNull(),
     categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
-    // any | account | card
+    // any | uuid de uma conta ou cartão do usuário
     appliesTo: text("applies_to").default("any").notNull(),
     hits: integer().default(0).notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
@@ -26,7 +26,6 @@ export const descriptionRules = pgTable(
       t.appliesTo,
     ),
     check("chk_description_rules_match_type", sql`${t.matchType} IN ('exact', 'contains')`),
-    check("chk_description_rules_applies_to", sql`${t.appliesTo} IN ('any', 'account', 'card')`),
   ],
 );
 

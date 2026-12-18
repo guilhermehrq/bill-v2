@@ -71,8 +71,7 @@ CREATE TABLE "description_rules" (
 	"applies_to" text DEFAULT 'any' NOT NULL,
 	"hits" integer DEFAULT 0 NOT NULL,
 	"last_used_at" timestamp with time zone,
-	CONSTRAINT "chk_description_rules_match_type" CHECK ("description_rules"."match_type" IN ('exact', 'contains')),
-	CONSTRAINT "chk_description_rules_applies_to" CHECK ("description_rules"."applies_to" IN ('any', 'account', 'card'))
+	CONSTRAINT "chk_description_rules_match_type" CHECK ("description_rules"."match_type" IN ('exact', 'contains'))
 );
 --> statement-breakpoint
 DROP INDEX "idx_transactions_source_external";--> statement-breakpoint

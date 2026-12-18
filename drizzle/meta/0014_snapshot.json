@@ -1516,10 +1516,6 @@
         "chk_description_rules_match_type": {
           "name": "chk_description_rules_match_type",
           "value": "\"description_rules\".\"match_type\" IN ('exact', 'contains')"
-        },
-        "chk_description_rules_applies_to": {
-          "name": "chk_description_rules_applies_to",
-          "value": "\"description_rules\".\"applies_to\" IN ('any', 'account', 'card')"
         }
       },
       "isRLSEnabled": false
