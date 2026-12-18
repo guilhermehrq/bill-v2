@@ -1,5 +1,8 @@
 import { redirect } from "next/navigation";
 import { getAiConfig } from "@/features/ai/config";
+import { isPluggyUser } from "@/features/bank-sync/config";
+import { ExpiryAlert } from "@/features/bank-sync/components/expiry-alert";
+import { getConnectionsOverview } from "@/features/bank-sync/queries";
 import { ChatDrawer } from "@/features/ai/components/chat-drawer";
 import { listFormCardOptions } from "@/features/cards/queries";
 import { BottomNav } from "@/features/nav/bottom-nav";
@@ -33,6 +36,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const ai = getAiConfig();
 
+  // Aviso de validade do consentimento (só para o usuário habilitado no Open Finance).
+  let expiry: { daysToExpire: number | null; expired: boolean } | null = null;
+  if (isPluggyUser(user.id)) {
+    const conns = await getConnectionsOverview(user.id);
+    const days = conns.map((c) => c.daysToExpire).filter((d): d is number => d !== null);
+    expiry = {
+      daysToExpire: days.length ? Math.min(...days) : null,
+      expired: conns.some((c) => c.status === "expired"),
+    };
+  }
+
   const notifications = await loadNotifications(user.id, {
     notificationsLastSeenAt: settings.notificationsLastSeenAt,
     budgetAlertThresholds: settings.budgetAlertThresholds,
@@ -51,7 +65,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       />
       <Sidebar />
       <main className="flex-1 pt-4 pb-20 lg:pb-6 lg:pl-60">
-        <div className="mx-auto w-full max-w-6xl px-4 md:px-6">{children}</div>
+        <div className="mx-auto w-full max-w-6xl px-4 md:px-6">
+          {expiry && <ExpiryAlert {...expiry} />}
+          {children}
+        </div>
       </main>
       <BottomNav />
       <TransactionDrawer accounts={accounts} cards={cards} categories={categories} />
