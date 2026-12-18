@@ -1,4 +1,4 @@
-import { format, subDays } from "date-fns";
+import { format, subDays, subMonths } from "date-fns";
 import type { BankConnectionRow, BankEntryRow } from "@/db/schema";
 import { merchantKey } from "@/features/inbox/merchant-key";
 import { decideUpsert } from "./entry-diff";
@@ -29,6 +29,8 @@ const EXPIRED_ITEM_STATUSES = new Set(["LOGIN_ERROR", "USER_AUTHORIZATION_EXPIRE
 const MISSING_THRESHOLD = 2;
 const REVIEW_DAYS = 45;
 const OVERLAP_DAYS = 2;
+// Primeira leitura volta além do corte: parcela k>1 de compra antiga tem a data da compra.
+const FIRST_READ_LOOKBACK_MONTHS = 12;
 const FAR_PAST = "0000-01-01";
 
 const ymd = (d: Date) =>
@@ -88,6 +90,12 @@ async function syncMapping(
   const reviewFrom = format(subDays(new Date(`${today}T12:00:00`), REVIEW_DAYS), "yyyy-MM-dd");
   // Primeira leitura (sem last_sync_at) vai do corte; depois, a janela de revisão de 45 dias.
   const dateFrom = conn.lastSyncAt ? (cutoff > reviewFrom ? cutoff : reviewFrom) : cutoff;
+  // A data efetiva (e não a repetida pelo emissor) é que o decideUpsert compara com o corte.
+  const readFrom = conn.lastSyncAt
+    ? dateFrom
+    : cutoff === FAR_PAST
+      ? cutoff
+      : format(subMonths(new Date(`${cutoff}T12:00:00`), FIRST_READ_LOOKBACK_MONTHS), "yyyy-MM-dd");
   const createdAtFrom = conn.lastSyncAt
     ? format(subDays(conn.lastSyncAt, OVERLAP_DAYS), "yyyy-MM-dd")
     : undefined;
@@ -98,7 +106,7 @@ async function syncMapping(
       byId.set(t.id, t);
     }
   }
-  for (const t of await client.listTransactions({ accountId: m.sourceValue, dateFrom })) {
+  for (const t of await client.listTransactions({ accountId: m.sourceValue, dateFrom: readFrom })) {
     byId.set(t.id, t);
   }
 
@@ -106,16 +114,25 @@ async function syncMapping(
   for (const tx of byId.values()) {
     sum.read++;
     seen.add(tx.id);
-    const e = normalizeTransaction(tx, { accountKey: m.sourceValue });
-    const existing = await store.findEntry(conn.id, tx.id);
-    const byFp = existing
+    const e = normalizeTransaction(tx, { accountKey: m.id });
+    const stored = await store.findEntry(conn.id, tx.id);
+    // Ignorada por sumiço (automática) que reapareceu: volta a ser pendente, como se nunca tivesse saído.
+    const autoGone =
+      stored?.status === "ignored" &&
+      (stored.resolution as { auto?: string } | null)?.auto === "sumiu";
+    const existing = autoGone ? ({ ...stored!, status: "pending" } as BankEntryRow) : stored;
+    let byFp = existing
       ? null
       : await store.findResolvedByFingerprint(conn.id, e.fingerprint, tx.id);
+    // Só herda de uma entrada que o banco deixou de enviar (renovação). Se a antiga ainda está na
+    // leitura, esta é outra compra idêntica e entra como pendente.
+    if (byFp && byId.has(byFp.externalId)) byFp = null;
     const d = decideUpsert({ incoming: e, existing, resolvedByFingerprint: byFp, cutoff });
     const reappeared = existing?.status === "missing";
     const basePatch = (): Partial<BankEntryRow> => ({
       lastSeenAt: now,
       missingCount: 0,
+      ...(autoGone ? { status: "pending" as const, resolution: null, resolvedAt: null } : {}),
       ...(reappeared
         ? { status: (existing!.previousStatus ?? "pending") as BankEntryRow["status"] }
         : {}),

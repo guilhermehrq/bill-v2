@@ -32,6 +32,38 @@ const invoice = (over = {}) => ({
   ...over,
 });
 
+describe("pagamento de fatura — par do cartão", () => {
+  const credit = (over = {}) => ({
+    id: "c1",
+    accountId: null,
+    creditCardId: "card-1",
+    amountCents: 789322,
+    direction: "in" as const,
+    effectiveDate: "2026-12-08",
+    descriptionRaw: "PAGAMENTO RECEBIDO",
+    ...over,
+  });
+
+  it("payInvoice carrega o crédito pendente do mesmo cartão para ser resolvido junto", () => {
+    const r = detectSpecialCase(
+      entry(),
+      ctx({ invoices: [invoice()], counterEntries: [credit()] }),
+    );
+    expect(r).toEqual({ action: "payInvoice", invoiceId: "inv-1", pairEntryId: "c1" });
+  });
+
+  it("crédito de outro cartão ou de outro valor não é o par", () => {
+    const r = detectSpecialCase(
+      entry(),
+      ctx({
+        invoices: [invoice()],
+        counterEntries: [credit({ creditCardId: "card-2" }), credit({ id: "c2", amountCents: 1 })],
+      }),
+    );
+    expect(r).toEqual({ action: "payInvoice", invoiceId: "inv-1" });
+  });
+});
+
 describe("pagamento de fatura", () => {
   it("saída igual ao saldo da fatura vencendo em 3 dias → payInvoice", () => {
     expect(detectSpecialCase(entry(), ctx({ invoices: [invoice()] }))).toEqual({

@@ -43,6 +43,10 @@ export function decideUpsert(input: {
 
   if (entryHash(incoming) === existing.lastPayloadHash) return { kind: "unchanged" };
 
+  // Ignorada pelo usuário: não há lançamento do Bill para comparar, então o banco editar
+  // só atualiza o payload guardado (sem a aba "Alterados").
+  if (existing.status === "ignored") return { kind: "silent-update" };
+
   const before = changeFields(existing);
   const after = changeFields(incoming);
   const relevant =

@@ -100,7 +100,7 @@ class FakeStore implements SyncStore {
   }
   async listWindowEntries(mappingId: string, dateFrom: string) {
     return this.rows.filter(
-      (r) => r.mappingId === mappingId && r.status !== "superseded" && r.effectiveDate >= dateFrom,
+      (r) => r.mappingId === mappingId && r.status !== "superseded" && r.date >= dateFrom,
     );
   }
   async listPendingWithoutSuggestion(connectionId: string) {
@@ -343,5 +343,99 @@ describe("syncAll", () => {
     const out = await syncAll({ store, client, now: NOW });
     expect(out).toHaveLength(1);
     expect(out[0]!.status).toBe("ok");
+  });
+});
+
+describe("syncConnection — revisão final", () => {
+  it("renovação troca o id da conta do Pluggy (sourceValue) e ainda assim herda a decisão", async () => {
+    await run(makeClient([ptx("old")]));
+    Object.assign(store.rows[0]!, { status: "linked", resolvedTransactionId: "tx-1" });
+    store.mappings[0]!.sourceValue = "acc-renovada";
+    const s = await run(makeClient([ptx("new")]));
+    expect(s.superseded).toBe(1);
+    expect(s.inserted).toBe(0);
+    expect(store.rows[1]).toMatchObject({ externalId: "new", status: "linked" });
+  });
+
+  it("segunda compra idêntica que chega depois entra como pendente e não toma a decisão da primeira", async () => {
+    await run(makeClient([ptx("a")]));
+    Object.assign(store.rows[0]!, { status: "linked", resolvedTransactionId: "tx-1" });
+    const s = await run(makeClient([ptx("a"), ptx("b")]));
+    expect(s.superseded).toBe(0);
+    expect(s.inserted).toBe(1);
+    expect(store.rows.find((r) => r.externalId === "a")).toMatchObject({ status: "linked" });
+    expect(store.rows.find((r) => r.externalId === "b")).toMatchObject({
+      status: "pending",
+      resolvedTransactionId: null,
+    });
+    expect(store.relinks).toEqual([]);
+  });
+
+  it("duas novas idênticas na mesma leitura não herdam uma da outra", async () => {
+    await run(makeClient([ptx("old")]));
+    Object.assign(store.rows[0]!, { status: "linked", resolvedTransactionId: "tx-1" });
+    const s = await run(makeClient([ptx("n1"), ptx("n2")]));
+    expect(s.superseded).toBe(1);
+    expect(s.inserted).toBe(1);
+    expect(store.rows.filter((r) => r.status === "pending")).toHaveLength(1);
+  });
+
+  it("primeira leitura pede desde antes do corte, para não perder parcela k>1 de compra antiga", async () => {
+    const client = makeClient([]);
+    await run(client);
+    expect(client.listTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({ dateFrom: "2025-12-01" }),
+    );
+  });
+
+  it("janela de sumiço usa a data da transação: parcela de data repetida fora da janela não vira missing", async () => {
+    await run(makeClient([]));
+    store.conn.lastSyncAt = new Date("2026-12-17T10:00:00Z");
+    await store.insertEntry({
+      userId: U,
+      connectionId: "c1",
+      mappingId: "m1",
+      externalId: "inst4",
+      providerId: null,
+      fingerprint: "fp-inst",
+      accountId: null,
+      creditCardId: "card",
+      date: "2026-08-05",
+      purchaseDate: "2026-08-05",
+      effectiveDate: "2026-12-05",
+      amountCents: 5000,
+      direction: "out",
+      descriptionRaw: "LOJA 4/10",
+      merchantKey: "loja",
+      installmentNumber: 4,
+      installmentTotal: 10,
+      bankStatus: "POSTED",
+      raw: {},
+      lastPayloadHash: "h",
+      status: "linked",
+    } as never);
+    await run(makeClient([]));
+    await run(makeClient([]));
+    expect(store.rows.find((r) => r.externalId === "inst4")).toMatchObject({
+      status: "linked",
+      missingCount: 0,
+    });
+  });
+
+  it("pendente ignorada automaticamente por sumiço volta a pendente quando reaparece", async () => {
+    await run(makeClient([ptx("a")]));
+    await run(makeClient([]));
+    await run(makeClient([]));
+    expect(store.rows[0]!.status).toBe("ignored");
+    await run(makeClient([ptx("a")]));
+    expect(store.rows[0]).toMatchObject({ status: "pending", missingCount: 0 });
+  });
+
+  it("ignorada pelo usuário que o banco edita só atualiza o payload (não vira changed)", async () => {
+    await run(makeClient([ptx("a")]));
+    Object.assign(store.rows[0]!, { status: "ignored", resolution: { kind: "ignore" } });
+    const s = await run(makeClient([ptx("a", { amount: 12 })]));
+    expect(s.changed).toBe(0);
+    expect(store.rows[0]).toMatchObject({ status: "ignored" });
   });
 });

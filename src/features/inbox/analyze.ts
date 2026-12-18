@@ -102,6 +102,7 @@ function fromSpecial(s: SpecialSuggestion, name: NameSuggestion): Suggestion {
         origin: "pagamento de fatura",
         invoiceId: s.invoiceId,
         ...(s.linkToTransactionId ? { linkToTransactionId: s.linkToTransactionId } : {}),
+        ...(s.pairEntryId ? { pairEntryId: s.pairEntryId } : {}),
       };
     case "invoiceShort":
       return {

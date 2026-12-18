@@ -382,17 +382,24 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
     if (defaults.bankEntryId && type !== "transfer") {
       const bankEntryId = defaults.bankEntryId;
       startTransition(async () => {
-        const result = await createFromBankEntryAction({
-          entryId: bankEntryId,
-          name: finalDescription,
-          categories,
-          date,
-          amountCents,
-          ...(paymentTarget!.kind === "card" && invoiceId ? { invoiceId } : {}),
-          confirmedRisk: defaults.confirmedRisk ?? false,
-          notes: notes.trim() || undefined,
-          ...(defaults.installments ? { installments: defaults.installments } : {}),
-        });
+        const send = (confirmedRisk: boolean) =>
+          createFromBankEntryAction({
+            entryId: bankEntryId,
+            name: finalDescription,
+            categories,
+            date,
+            amountCents,
+            ...(paymentTarget!.kind === "card" && invoiceId ? { invoiceId } : {}),
+            confirmedRisk,
+            notes: notes.trim() || undefined,
+            ...(defaults.installments ? { installments: defaults.installments } : {}),
+          });
+        let result = await send(false);
+        // Fatura paga/parcial/vencida: o servidor recusa e diz por quê; só segue com o aceite explícito.
+        if (!result.ok && /^Fatura /.test(result.error)) {
+          if (!window.confirm(`${result.error}\n\nCriar mesmo assim?`)) return;
+          result = await send(true);
+        }
         if (!result.ok) {
           setError(result.error);
           return;

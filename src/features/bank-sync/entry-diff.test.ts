@@ -116,14 +116,14 @@ describe("decideUpsert", () => {
   it("igual é unchanged", () => {
     expect(run(incoming(), row())).toEqual({ kind: "unchanged" });
   });
-  it("ignorada sem mudança relevante é unchanged; com mudança vai para changed", () => {
+  it("ignorada sem mudança relevante é unchanged; com mudança só atualiza o payload (nada a comparar no Bill)", () => {
     expect(run(incoming(), row({ status: "ignored", resolvedTransactionId: null }))).toEqual({
       kind: "unchanged",
     });
     expect(
       run(incoming({ amountCents: 1500 }), row({ status: "ignored", resolvedTransactionId: null }))
         .kind,
-    ).toBe("changed");
+    ).toBe("silent-update");
   });
   it("superseded com mudança de valor vai para changed se estava resolvida", () => {
     expect(run(incoming({ amountCents: 1500 }), row({ status: "superseded" })).kind).toBe(

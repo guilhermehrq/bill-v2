@@ -112,7 +112,6 @@ export function InboxRow({
     !extras.risk;
 
   function openDrawer() {
-    if (extras.risk && !window.confirm(`${extras.risk}\n\nCriar mesmo assim?`)) return;
     useTransactionDrawer.getState().openCreate({
       type: row.direction === "out" ? "expense" : "income",
       ...(row.accountId ? { accountId: row.accountId } : {}),
@@ -123,7 +122,6 @@ export function InboxRow({
       categoryId: s?.categoryId ?? null,
       invoiceId,
       bankEntryId: entryId,
-      confirmedRisk: Boolean(extras.risk),
       ...(row.installmentTotal && row.installmentTotal > 1
         ? { installments: row.installmentNumber === 1 ? ("all" as const) : ("this" as const) }
         : {}),
@@ -378,7 +376,28 @@ export function InboxRow({
             Registrar transferência
           </Button>
         )}
-        {s?.action === "payInvoice" && s.invoiceId && (
+        {s?.action === "payInvoice" && s.linkToTransactionId && (
+          <Button
+            size="sm"
+            disabled={pending}
+            onClick={() => {
+              setChosenTx(s.linkToTransactionId!);
+              start(async () => {
+                const r = await linkAction({
+                  entryId,
+                  transactionId: s.linkToTransactionId!,
+                  acceptDiff: false,
+                  confirmedRisk: false,
+                });
+                if (r.ok) toast.success("Entrada vinculada ao pagamento já lançado");
+                else toast.error(r.error);
+              });
+            }}
+          >
+            Vincular ao pagamento lançado
+          </Button>
+        )}
+        {s?.action === "payInvoice" && s.invoiceId && !s.linkToTransactionId && (
           <Button
             size="sm"
             disabled={pending}
@@ -393,7 +412,10 @@ export function InboxRow({
             Registrar pagamento
           </Button>
         )}
-        {(!s || s.action === "invoiceShort") && (
+        {(!s ||
+          s.action === "invoiceShort" ||
+          s.action === "transfer" ||
+          s.action === "payInvoice") && (
           <Button size="sm" variant="outline" disabled={pending} onClick={openDrawer}>
             Criar
           </Button>

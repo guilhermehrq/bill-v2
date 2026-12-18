@@ -2,7 +2,7 @@ import { trigramSimilarity } from "@/lib/trigram";
 import { merchantKey } from "./merchant-key";
 
 export type SpecialSuggestion =
-  | { action: "payInvoice"; invoiceId: string; linkToTransactionId?: string }
+  | { action: "payInvoice"; invoiceId: string; linkToTransactionId?: string; pairEntryId?: string }
   | { action: "ignorePayment"; pairEntryId: string }
   | { action: "invoiceShort"; invoiceId: string; missingCents: number }
   | { action: "transfer"; pairEntryId: string | null; destinationAccountId: string | null }
@@ -84,9 +84,24 @@ function detectInvoicePayment(entry: SpecialEntry, ctx: SpecialCtx): SpecialSugg
         m.amountCents === entry.amountCents &&
         daysBetween(m.date, entry.effectiveDate) <= PAYMENT_WINDOW_DAYS,
     );
-    return manual
-      ? { action: "payInvoice", invoiceId: pay.invoiceId, linkToTransactionId: manual.id }
-      : { action: "payInvoice", invoiceId: pay.invoiceId };
+    // O crédito que o cartão mostra para este pagamento é resolvido junto com ele.
+    const credit = closest(
+      ctx.counterEntries.filter(
+        (c) =>
+          c.creditCardId === pay.cardId &&
+          c.direction === "in" &&
+          c.amountCents === entry.amountCents &&
+          daysBetween(c.effectiveDate, entry.effectiveDate) <= PAYMENT_WINDOW_DAYS,
+      ),
+      (c) => c.effectiveDate,
+      entry.effectiveDate,
+    );
+    return {
+      action: "payInvoice",
+      invoiceId: pay.invoiceId,
+      ...(manual ? { linkToTransactionId: manual.id } : {}),
+      ...(credit ? { pairEntryId: credit.id } : {}),
+    };
   }
   const tooShort = closest(short, (i) => i.dueDate, entry.effectiveDate);
   if (tooShort) {

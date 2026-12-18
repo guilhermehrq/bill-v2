@@ -144,7 +144,8 @@ export function createDbSyncStore(): SyncStore {
           and(
             eq(bankEntries.mappingId, mappingId),
             ne(bankEntries.status, "superseded"),
-            gte(bankEntries.effectiveDate, dateFrom),
+            // A janela é a que o Pluggy filtra (a data da transação), não a data efetiva da parcela.
+            gte(bankEntries.date, dateFrom),
           ),
         );
     },
