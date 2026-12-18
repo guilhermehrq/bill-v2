@@ -2,7 +2,13 @@ import { and, count, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { bankEntries } from "@/db/schema";
 import { todayInSaoPaulo } from "@/features/ai/today";
-import { inboxWhere, toInboxRow, type InboxFilters, type InboxRow } from "./inbox-query";
+import {
+  inboxWhere,
+  toInboxRow,
+  type InboxFilters,
+  type InboxRow,
+  type InboxTab,
+} from "./inbox-query";
 
 export type { InboxFilters, InboxRow };
 
@@ -28,4 +34,27 @@ export async function countPending(userId: string): Promise<number> {
       ),
     );
   return Number(row?.n ?? 0);
+}
+
+// Quantas entradas há em cada aba (para os contadores das abas).
+export async function countByTab(userId: string): Promise<Record<InboxTab, number>> {
+  const rows = await db
+    .select({ status: bankEntries.status, n: count() })
+    .from(bankEntries)
+    .where(
+      and(
+        eq(bankEntries.userId, userId),
+        sql`(${bankEntries.status} <> 'pending' OR ${bankEntries.date} <= ${todayInSaoPaulo()})`,
+      ),
+    )
+    .groupBy(bankEntries.status);
+  const n = (...s: string[]) =>
+    rows.filter((r) => s.includes(r.status)).reduce((a, r) => a + Number(r.n), 0);
+  return {
+    pending: n("pending"),
+    changed: n("changed"),
+    missing: n("missing"),
+    ignored: n("ignored"),
+    resolved: n("linked", "created"),
+  };
 }

@@ -3,7 +3,7 @@ import {
   BarChart3,
   CalendarClock,
   CreditCard,
-  Download,
+  Inbox,
   LayoutDashboard,
   List,
   RefreshCcw,
@@ -55,7 +55,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { title: "Relatórios", href: "/relatorios", icon: BarChart3 },
       { title: "Previsão", href: "/previsao", icon: CalendarClock },
-      { title: "Importar", href: "/importar", icon: Download, phase: 2.5 },
+      { title: "Caixa de entrada", href: "/importar", icon: Inbox },
     ],
   },
 ];

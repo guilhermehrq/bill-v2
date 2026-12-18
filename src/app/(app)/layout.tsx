@@ -3,6 +3,7 @@ import { getAiConfig } from "@/features/ai/config";
 import { isPluggyUser } from "@/features/bank-sync/config";
 import { ExpiryAlert } from "@/features/bank-sync/components/expiry-alert";
 import { getConnectionsOverview } from "@/features/bank-sync/queries";
+import { countPending } from "@/features/inbox/queries";
 import { ChatDrawer } from "@/features/ai/components/chat-drawer";
 import { listFormCardOptions } from "@/features/cards/queries";
 import { BottomNav } from "@/features/nav/bottom-nav";
@@ -38,7 +39,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   // Aviso de validade do consentimento (só para o usuário habilitado no Open Finance).
   let expiry: { daysToExpire: number | null; expired: boolean } | null = null;
+  let inboxCount: number | null = null;
   if (isPluggyUser(user.id)) {
+    inboxCount = await countPending(user.id);
     const conns = await getConnectionsOverview(user.id);
     const days = conns.map((c) => c.daysToExpire).filter((d): d is number => d !== null);
     expiry = {
@@ -63,7 +66,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         }}
         notifications={{ unread: notifications.unread, unreadCount: notifications.unreadCount }}
       />
-      <Sidebar />
+      <Sidebar inboxCount={inboxCount} />
       <main className="flex-1 pt-4 pb-20 lg:pb-6 lg:pl-60">
         <div className="mx-auto w-full max-w-6xl px-4 md:px-6">
           {expiry && <ExpiryAlert {...expiry} />}

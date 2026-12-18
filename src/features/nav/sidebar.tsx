@@ -5,7 +5,10 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { NAV_SECTIONS, SETTINGS_ITEM, type NavItem } from "./nav-items";
 
-export function Sidebar() {
+// `inboxCount`: pendentes da caixa de entrada. `null` = integração indisponível (esconde o item).
+const INBOX_HREF = "/importar";
+
+export function Sidebar({ inboxCount = null }: { inboxCount?: number | null }) {
   const pathname = usePathname();
 
   return (
@@ -17,11 +20,17 @@ export function Sidebar() {
               {section.label}
             </h3>
             <ul className="space-y-0.5">
-              {section.items.map((item) => (
-                <li key={item.href}>
-                  <SidebarLink item={item} isActive={pathname === item.href} />
-                </li>
-              ))}
+              {section.items
+                .filter((item) => item.href !== INBOX_HREF || inboxCount !== null)
+                .map((item) => (
+                  <li key={item.href}>
+                    <SidebarLink
+                      item={item}
+                      isActive={pathname === item.href}
+                      badge={item.href === INBOX_HREF ? (inboxCount ?? 0) : 0}
+                    />
+                  </li>
+                ))}
             </ul>
           </div>
         ))}
@@ -34,7 +43,15 @@ export function Sidebar() {
   );
 }
 
-function SidebarLink({ item, isActive }: { item: NavItem; isActive: boolean }) {
+function SidebarLink({
+  item,
+  isActive,
+  badge = 0,
+}: {
+  item: NavItem;
+  isActive: boolean;
+  badge?: number;
+}) {
   const Icon = item.icon;
 
   return (
@@ -52,6 +69,14 @@ function SidebarLink({ item, isActive }: { item: NavItem; isActive: boolean }) {
       )}
       <Icon className="size-4 shrink-0" />
       <span className="flex-1">{item.title}</span>
+      {badge > 0 && (
+        <span
+          aria-label={`${badge} pendentes`}
+          className="bg-brand text-primary-foreground rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+        >
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
       {item.phase && (
         <span className="text-muted-foreground/60 text-[10px] font-medium">F{item.phase}</span>
       )}

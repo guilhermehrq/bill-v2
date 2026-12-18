@@ -28,6 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { FormCardOption } from "@/features/cards/queries";
 import { listInvoicesAction, listOpenInvoicesAction } from "@/features/cards/invoice-actions";
 import type { InvoiceNavItem } from "@/features/cards/invoice-queries";
+import { createAction as createFromBankEntryAction } from "@/features/inbox/actions";
 import { createRecurrenceAction } from "@/features/recurrences/actions";
 import { ChevronDown, Repeat } from "lucide-react";
 import { format } from "@/lib/money";
@@ -120,9 +121,9 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
 
     if (!editingId) {
       setType(defaults.type ?? "expense");
-      setAmountCents(0);
-      setDescription("");
-      setCategoryId(null);
+      setAmountCents(defaults.amountCents ?? 0);
+      setDescription(defaults.description ?? "");
+      setCategoryId(defaults.categoryId ?? null);
       setSplitMode(false);
       setSplits([]);
       setPaymentTarget(
@@ -135,11 +136,11 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
               : null,
       );
       setDestAccountId(defaults.destinationAccountId ?? null);
-      setDate(new Date().toISOString().slice(0, 10));
+      setDate(defaults.date ?? new Date().toISOString().slice(0, 10));
       setIsPaid(true);
-      setNotes("");
+      setNotes(defaults.notes ?? "");
       setInstallments(1);
-      setInvoiceId(null);
+      setInvoiceId(defaults.invoiceId ?? null);
       setRepeatEnabled(false);
       setRepeatExpanded(false);
       setRepeatFrequency("monthly");
@@ -375,6 +376,31 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
     }
 
     const keepOpen = opts?.keepOpen ?? false;
+
+    // Aberta pela caixa de entrada: criar liga o lançamento à entrada do banco (e a marca como criada).
+    if (defaults.bankEntryId && type !== "transfer") {
+      const bankEntryId = defaults.bankEntryId;
+      startTransition(async () => {
+        const result = await createFromBankEntryAction({
+          entryId: bankEntryId,
+          name: finalDescription,
+          categories,
+          date,
+          amountCents,
+          ...(paymentTarget!.kind === "card" && invoiceId ? { invoiceId } : {}),
+          confirmedRisk: defaults.confirmedRisk ?? false,
+          notes: notes.trim() || undefined,
+          ...(defaults.installments ? { installments: defaults.installments } : {}),
+        });
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        toast.success("Lançamento criado a partir do banco");
+        close();
+      });
+      return;
+    }
 
     startTransition(async () => {
       if (type === "transfer") {
