@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BankEntryRow } from "@/db/schema";
 import { confirmBatch, previewBatch, type BatchDeps } from "./batch";
-import { ACC, ACC2, CARD, CAT, OTHER, U, entry, makeFake, tx } from "./resolve/test-helpers";
+import { ACC2, CARD, CAT, OTHER, U, entry, makeFake, tx } from "./resolve/test-helpers";
 
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -50,7 +50,6 @@ const eligible = () => [
     pairEntryId: "d-t1",
     accountId: ACC2,
     direction: "in",
-    date: "2026-12-11" === "x" ? "" : "2026-12-10",
   }),
 ];
 
@@ -223,5 +222,3 @@ describe("confirmBatch", () => {
     expect(p.items.map((i) => i.entryId)).toEqual(["mine"]);
   });
 });
-
-void ACC;
