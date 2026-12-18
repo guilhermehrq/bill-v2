@@ -1,8 +1,9 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bankConnections,
   bankEntries,
+  categories,
   creditCardInvoices,
   creditCards,
   importMappings,
@@ -11,13 +12,23 @@ import {
   type BankEntryRow,
 } from "@/db/schema";
 import { getOrCreateInvoiceId } from "@/features/cards/invoice-ensure";
-import { deleteTransactionForUser, updateTransactionForUser } from "@/features/transactions/core";
+import { insertInstallmentRow } from "@/features/ai/installment-row";
+import {
+  createInstallmentsForUser,
+  createTransactionForUser,
+  deleteTransactionForUser,
+  updateTransactionForUser,
+} from "@/features/transactions/core";
 import type { InvoiceInfo, ResolveDeps, ResolveStore, TxRow } from "./context";
 
-async function invoiceWhere(where: ReturnType<typeof and>): Promise<InvoiceInfo | null> {
-  const [r] = await db
+async function invoicesWhere(
+  where: ReturnType<typeof and>,
+  limit?: number,
+): Promise<InvoiceInfo[]> {
+  const rows = await db
     .select({
       id: creditCardInvoices.id,
+      cardId: creditCardInvoices.creditCardId,
       referenceMonth: creditCardInvoices.referenceMonth,
       totalCents: creditCardInvoices.totalCents,
       paidCents: creditCardInvoices.paidCents,
@@ -26,16 +37,20 @@ async function invoiceWhere(where: ReturnType<typeof and>): Promise<InvoiceInfo 
     .from(creditCardInvoices)
     .innerJoin(creditCards, eq(creditCardInvoices.creditCardId, creditCards.id))
     .where(where)
-    .limit(1);
-  return r
-    ? {
-        id: r.id,
-        referenceMonth: r.referenceMonth,
-        totalCents: Number(r.totalCents),
-        paidCents: Number(r.paidCents),
-        closingDay: r.closingDay,
-      }
-    : null;
+    .orderBy(asc(creditCardInvoices.referenceMonth))
+    .limit(limit ?? 500);
+  return rows.map((r) => ({
+    id: r.id,
+    cardId: r.cardId,
+    referenceMonth: r.referenceMonth,
+    totalCents: Number(r.totalCents),
+    paidCents: Number(r.paidCents),
+    closingDay: r.closingDay,
+  }));
+}
+
+async function invoiceWhere(where: ReturnType<typeof and>): Promise<InvoiceInfo | null> {
+  return (await invoicesWhere(where, 1))[0] ?? null;
 }
 
 // Toda leitura e escrita leva o userId: a identidade vem da sessão, nunca do cliente.
@@ -145,6 +160,23 @@ export function createDbResolveStore(): ResolveStore {
         and(eq(creditCardInvoices.id, invoiceId), eq(creditCardInvoices.userId, userId)),
       );
     },
+    listOpenInvoices(userId, cardId) {
+      return invoicesWhere(
+        and(
+          eq(creditCardInvoices.userId, userId),
+          eq(creditCardInvoices.creditCardId, cardId),
+          sql`(${creditCardInvoices.totalCents} = 0 OR ${creditCardInvoices.paidCents} < ${creditCardInvoices.totalCents})`,
+        ),
+      );
+    },
+    async getCategories(userId, ids) {
+      if (ids.length === 0) return [];
+      const rows = await db
+        .select({ id: categories.id, type: categories.type })
+        .from(categories)
+        .where(and(eq(categories.userId, userId), inArray(categories.id, ids)));
+      return rows as { id: string; type: "income" | "expense" }[];
+    },
     findInvoice(userId, cardId, referenceMonth) {
       return invoiceWhere(
         and(
@@ -162,6 +194,15 @@ export function createResolveDeps(): ResolveDeps {
     store: createDbResolveStore(),
     updateTransaction: updateTransactionForUser,
     deleteTransaction: deleteTransactionForUser,
+    createTransaction: createTransactionForUser,
+    createInstallments: createInstallmentsForUser,
+    insertInstallmentRow,
+    async setPurchaseDate(userId, transactionId, purchaseDate) {
+      await db
+        .update(transactions)
+        .set({ purchaseDate, updatedAt: new Date() })
+        .where(and(eq(transactions.id, transactionId), eq(transactions.userId, userId)));
+    },
     ensureInvoice: getOrCreateInvoiceId,
   };
 }

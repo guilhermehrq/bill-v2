@@ -43,7 +43,7 @@ const BECOMES = {
   unpaid: "ela deixa de estar paga",
 } as const;
 
-function describeRisk(inv: InvoiceInfo, delta: number): string | null {
+export function describeRisk(inv: InvoiceInfo, delta: number): string | null {
   const status = deriveInvoiceStatus(
     { paidCents: inv.paidCents, totalCents: inv.totalCents, referenceMonth: inv.referenceMonth },
     inv.closingDay,

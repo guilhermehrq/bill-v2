@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import type { BankEntryRow } from "@/db/schema";
 import type {
   CardInfo,
+  CategoryInfo,
   EntryStatus,
   InvoiceInfo,
   ResolveDeps,
@@ -85,11 +86,19 @@ export function makeFake(init: {
   importId?: string | null;
   splits?: Record<string, number>;
   card?: CardInfo | null;
-  invoices?: InvoiceInfo[];
+  invoices?: (Omit<InvoiceInfo, "cardId"> & { cardId?: string })[];
+  openInvoices?: (Omit<InvoiceInfo, "cardId"> & { cardId?: string })[];
+  categories?: CategoryInfo[];
 }) {
+  const withCard = (i: Omit<InvoiceInfo, "cardId"> & { cardId?: string }): InvoiceInfo => ({
+    cardId: CARD,
+    ...i,
+  });
   const entries = new Map((init.entries ?? []).map((e) => [e.id, { ...e }]));
   const txs = init.txs ?? {};
-  const invoices = init.invoices ?? [];
+  const invoices = (init.invoices ?? []).map(withCard);
+  const open = init.openInvoices ? init.openInvoices.map(withCard) : invoices;
+  const cats = init.categories ?? [{ id: CAT, type: "expense" as const }];
   const store: ResolveStore = {
     async claimEntry(userId, id, from) {
       const e = entries.get(id);
@@ -130,16 +139,36 @@ export function makeFake(init: {
     async findInvoice(_u, _c, ref) {
       return invoices.find((i) => i.referenceMonth === ref) ?? null;
     },
+    async listOpenInvoices() {
+      return open;
+    },
+    async getCategories(_u, ids) {
+      return cats.filter((c) => ids.includes(c.id));
+    },
   };
+  let rowSeq = 0;
   const deps: ResolveDeps & {
     updateTransaction: ReturnType<typeof vi.fn>;
     deleteTransaction: ReturnType<typeof vi.fn>;
     ensureInvoice: ReturnType<typeof vi.fn>;
+    createTransaction: ReturnType<typeof vi.fn>;
+    createInstallments: ReturnType<typeof vi.fn>;
+    insertInstallmentRow: ReturnType<typeof vi.fn>;
+    setPurchaseDate: ReturnType<typeof vi.fn>;
   } = {
     store,
     updateTransaction: vi.fn(async () => ({ ok: true as const, data: undefined })),
     deleteTransaction: vi.fn(async () => ({ ok: true as const, data: undefined })),
     ensureInvoice: vi.fn(async (_u: string, _c: string, ref: string) => `inv-${ref}`),
+    createTransaction: vi.fn(async () => ({
+      ok: true as const,
+      data: { id: "new-1", ids: ["new-1"] },
+    })),
+    createInstallments: vi.fn(async (_u: string, p: { installmentTotal: number }) => ({
+      ids: Array.from({ length: p.installmentTotal }, (_, i) => `p${i + 1}`),
+    })),
+    insertInstallmentRow: vi.fn(async () => `row-${++rowSeq}`),
+    setPurchaseDate: vi.fn(async () => undefined),
   };
   return { deps, entries, store };
 }

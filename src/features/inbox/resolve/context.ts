@@ -3,7 +3,13 @@
 // é carregada quando nenhum `deps` é injetado.
 import type { BankEntryRow } from "@/db/schema";
 import type { ActionResult, TransactionExtra } from "@/features/transactions/core";
-import type { DeleteScope, UpdateTransactionInput } from "@/features/transactions/schemas";
+import type { InstallmentRowExtra, InstallmentRowInput } from "@/features/ai/installment-row";
+import type {
+  CreateIncomeOrExpenseInput,
+  DeleteScope,
+  UpdateTransactionInput,
+} from "@/features/transactions/schemas";
+import type { SplitInput } from "@/features/transactions/split-amounts";
 
 export type { ActionResult };
 
@@ -27,11 +33,14 @@ export type TxRow = {
 
 export type InvoiceInfo = {
   id: string;
+  cardId: string;
   referenceMonth: string; // YYYY-MM-01
   totalCents: number;
   paidCents: number;
   closingDay: number;
 };
+
+export type CategoryInfo = { id: string; type: "income" | "expense" };
 
 export type CardInfo = { closingDay: number; dueDay: number };
 
@@ -51,6 +60,10 @@ export interface ResolveStore {
   getCard(userId: string, cardId: string): Promise<CardInfo | null>;
   getInvoiceById(userId: string, invoiceId: string): Promise<InvoiceInfo | null>;
   findInvoice(userId: string, cardId: string, referenceMonth: string): Promise<InvoiceInfo | null>;
+  /** Faturas do cartão ainda não quitadas, da mais antiga para a mais nova. */
+  listOpenInvoices(userId: string, cardId: string): Promise<InvoiceInfo[]>;
+  /** Só devolve as categorias que pertencem ao usuário. */
+  getCategories(userId: string, ids: string[]): Promise<CategoryInfo[]>;
 }
 
 export interface ResolveDeps {
@@ -62,6 +75,33 @@ export interface ResolveDeps {
     extra?: Pick<TransactionExtra, "sourceExternalId" | "importId">,
   ): Promise<ActionResult>;
   deleteTransaction(userId: string, id: string, scope?: DeleteScope): Promise<ActionResult>;
+  createTransaction(
+    userId: string,
+    input: CreateIncomeOrExpenseInput,
+    extra?: TransactionExtra,
+  ): Promise<ActionResult<{ id: string; ids: string[] }>>;
+  createInstallments(
+    userId: string,
+    params: {
+      creditCardId: string;
+      invoiceId: string | null;
+      categories: SplitInput[];
+      description: string;
+      amountCents: number;
+      date: string;
+      notes: string | null;
+      tags: string[];
+      installmentTotal: number;
+    },
+    firstExtra?: { sourceExternalId?: string; importId?: string },
+  ): Promise<{ ids: string[] }>;
+  insertInstallmentRow(
+    userId: string,
+    row: InstallmentRowInput,
+    extra?: InstallmentRowExtra,
+  ): Promise<string>;
+  /** O trigger só roda no INSERT: a data de compra do banco entra por UPDATE. */
+  setPurchaseDate(userId: string, transactionId: string, purchaseDate: string): Promise<void>;
   ensureInvoice(
     userId: string,
     cardId: string,
