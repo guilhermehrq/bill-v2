@@ -61,3 +61,25 @@ export const confirmBatchSchema = z.object({
     totalCents: z.number().int().min(0),
   }),
 });
+
+const matchType = z.enum(["exact", "contains"]);
+const scope = z.string().min(1).max(64);
+
+export const saveRuleSchema = z.object({
+  matchKey: z.string().min(1).max(200),
+  matchType: matchType.default("exact"),
+  displayName: z.string().trim().min(1).max(200),
+  categoryId: id.nullable().default(null),
+  appliesTo: scope.default("any"),
+});
+
+export const updateRuleSchema = z.object({
+  id,
+  matchKey: z.string().min(1).max(200).optional(),
+  matchType: matchType.optional(),
+  displayName: z.string().trim().min(1).max(200).optional(),
+  categoryId: id.nullable().optional(),
+  appliesTo: scope.optional(),
+});
+
+export const ruleIdSchema = z.object({ id });

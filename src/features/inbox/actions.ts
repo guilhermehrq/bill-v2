@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requirePluggyUser } from "@/features/bank-sync/actions";
 import { analyzeEntries } from "./analyze";
 import { confirmBatch, previewBatch, type BatchPreview } from "./batch";
-import { createFromEntry } from "./resolve/create";
+import { createFromEntry, type CreateResult } from "./resolve/create";
 import { linkEntry, previewLink, type LinkPreview } from "./resolve/link";
 import { resolvePayInvoice } from "./resolve/pay-invoice";
 import {
@@ -72,7 +72,7 @@ export async function previewLinkAction(input: unknown): Promise<Result<LinkPrev
   );
 }
 
-export async function createAction(input: unknown): Promise<Result<{ transactionIds: string[] }>> {
+export async function createAction(input: unknown): Promise<Result<CreateResult>> {
   return guarded(createSchema, input, (userId, { entryId, ...p }) =>
     createFromEntry(userId, entryId, p),
   );

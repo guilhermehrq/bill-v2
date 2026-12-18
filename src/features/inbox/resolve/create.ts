@@ -10,6 +10,8 @@ import {
   type InvoiceInfo,
   type ResolveDeps,
 } from "./context";
+import type { Suggestion } from "../analyze";
+import { shouldOfferRule } from "../rules";
 import { brl, describeRisk } from "./plan";
 
 export type CreateParams = {
@@ -38,12 +40,23 @@ function addMonthsDate(iso: string, months: number): string {
 export const addMonthsRef = (ref: string, months: number) =>
   `${addMonthsDate(ref, months).slice(0, 8)}01`;
 
+// O que a triagem aprendeu com esta criação; `changed` = o usuário mudou o nome ou a categoria
+// sugeridos (a UI então oferece "aplicar sempre que vier <merchantKey>?").
+export type Learned = {
+  merchantKey: string;
+  name: string;
+  categoryId: string | null;
+  changed: boolean;
+};
+
+export type CreateResult = { transactionIds: string[]; learned: Learned };
+
 export async function createFromEntry(
   userId: string,
   entryId: string,
   p: CreateParams,
   deps?: ResolveDeps,
-): Promise<ActionResult<{ transactionIds: string[] }>> {
+): Promise<ActionResult<CreateResult>> {
   const d = await resolveDeps(deps);
   const entry = await d.store.claimEntry(userId, entryId, "pending");
   if (!entry) return fail(CLAIM_LOST);
@@ -63,8 +76,26 @@ export async function createFromEntry(
     if (!res.ok) {
       await undo();
       await d.store.releaseEntry(userId, entryId, "pending");
+      return res;
     }
-    return res;
+    const suggestion = entry.suggestion as Suggestion | null;
+    const name = p.name.trim();
+    const categoryId = p.categories[0]?.categoryId ?? null;
+    return {
+      ok: true as const,
+      data: {
+        transactionIds: res.data.transactionIds,
+        learned: {
+          merchantKey: entry.merchantKey,
+          name,
+          categoryId,
+          changed: shouldOfferRule(
+            suggestion ? { name: suggestion.name, categoryId: suggestion.categoryId } : null,
+            { name, categoryId },
+          ),
+        },
+      },
+    };
   } catch (e) {
     await undo();
     await d.store.releaseEntry(userId, entryId, "pending");

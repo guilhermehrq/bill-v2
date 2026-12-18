@@ -17,7 +17,7 @@ describe("createFromEntry — conta e cartão", () => {
   it("despesa em conta: grava origem e importId e marca a entrada como created", async () => {
     const f = makeFake({ entries: [entry()] });
     const r = await createFromEntry(U, "e1", base, f.deps);
-    expect(r).toEqual({ ok: true, data: { transactionIds: ["new-1"] } });
+    expect(r).toMatchObject({ ok: true, data: { transactionIds: ["new-1"] } });
     expect(f.deps.createTransaction).toHaveBeenCalledWith(
       U,
       expect.objectContaining({
@@ -125,6 +125,59 @@ describe("createFromEntry — conta e cartão", () => {
   });
 });
 
+describe("createFromEntry — aprendizado (learned)", () => {
+  const sugg = (over = {}) => ({
+    action: "create",
+    confidence: "high",
+    candidates: [],
+    name: "Café",
+    categoryId: CAT,
+    origin: "regra",
+    ...over,
+  });
+
+  it("devolve merchantKey, nome e categoria finais; changed=false quando seguem a sugestão", async () => {
+    const f = makeFake({ entries: [entry({ suggestion: sugg() })] });
+    const r = await createFromEntry(U, "e1", base, f.deps);
+    expect(r).toMatchObject({
+      ok: true,
+      data: {
+        learned: { merchantKey: "mercado x", name: "Café", categoryId: CAT, changed: false },
+      },
+    });
+  });
+
+  it("changed=true quando o usuário muda o nome", async () => {
+    const f = makeFake({ entries: [entry({ suggestion: sugg() })] });
+    const r = await createFromEntry(U, "e1", { ...base, name: "Cafeteria" }, f.deps);
+    expect(r).toMatchObject({ ok: true, data: { learned: { name: "Cafeteria", changed: true } } });
+  });
+
+  it("changed=true quando o usuário muda a categoria", async () => {
+    const other = "66666666-6666-4666-8666-666666666666";
+    const f = makeFake({
+      entries: [entry({ suggestion: sugg() })],
+      categories: [
+        { id: CAT, type: "expense" },
+        { id: other, type: "expense" },
+      ],
+    });
+    const r = await createFromEntry(
+      U,
+      "e1",
+      { ...base, categories: [{ categoryId: other, amountCents: 5000 }] },
+      f.deps,
+    );
+    expect(r).toMatchObject({ ok: true, data: { learned: { categoryId: other, changed: true } } });
+  });
+
+  it("sem sugestão gravada, não há o que oferecer", async () => {
+    const f = makeFake({ entries: [entry()] });
+    const r = await createFromEntry(U, "e1", base, f.deps);
+    expect(r).toMatchObject({ ok: true, data: { learned: { changed: false } } });
+  });
+});
+
 describe("createFromEntry — validações", () => {
   it.each([
     ["categoria de despesa numa entrada 'in'", { direction: "in" as const }, base],
@@ -188,7 +241,7 @@ describe("createFromEntry — compra parcelada", () => {
       { ...base, categories: per, installments: "all" },
       f.deps,
     );
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       ok: true,
       data: { transactionIds: ["p1", "p2", "p3", "p4", "p5", "p6"] },
     });
@@ -245,7 +298,7 @@ describe("createFromEntry — compra parcelada", () => {
       "insert:5",
       "insert:6",
     ]);
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       ok: true,
       data: { transactionIds: ["row-1", "row-2", "row-3", "row-4"] },
     });
@@ -278,7 +331,7 @@ describe("createFromEntry — compra parcelada", () => {
       { ...base, categories: per, installments: "this" },
       f.deps,
     );
-    expect(r).toEqual({ ok: true, data: { transactionIds: ["row-1"] } });
+    expect(r).toMatchObject({ ok: true, data: { transactionIds: ["row-1"] } });
     expect(f.deps.insertInstallmentRow).toHaveBeenCalledTimes(1);
     expect(f.deps.setPurchaseDate).toHaveBeenCalledWith(U, "row-1", "2026-08-05");
   });

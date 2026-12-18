@@ -17,6 +17,7 @@ import {
 import type { Suggestion } from "../analyze";
 import type { InboxRow as InboxRowData } from "../inbox-query";
 import type { LinkPreview } from "../resolve/link";
+import { offerAlwaysRule } from "./apply-always-prompt";
 
 export type RowExtras = {
   destinationName: string;
@@ -131,20 +132,22 @@ export function InboxRow({
 
   function quickCreate() {
     if (!canQuickCreate || !s) return;
-    run(
-      () =>
-        createAction({
-          entryId,
-          name,
-          categories: [{ categoryId: s.categoryId, amountCents: row.amountCents }],
-          ...(isCard && invoiceId ? { invoiceId } : {}),
-          confirmedRisk: false,
-          ...(row.installmentTotal && row.installmentTotal > 1
-            ? { installments: row.installmentNumber === 1 ? "all" : "thisAndRest" }
-            : {}),
-        }),
-      "Lançamento criado",
-    );
+    start(async () => {
+      const r = await createAction({
+        entryId,
+        name,
+        categories: [{ categoryId: s.categoryId, amountCents: row.amountCents }],
+        ...(isCard && invoiceId ? { invoiceId } : {}),
+        confirmedRisk: false,
+        ...(row.installmentTotal && row.installmentTotal > 1
+          ? { installments: row.installmentNumber === 1 ? "all" : "thisAndRest" }
+          : {}),
+      });
+      if (r.ok) {
+        toast.success("Lançamento criado");
+        offerAlwaysRule(r.data.learned);
+      } else toast.error(r.error);
+    });
   }
 
   function startLink() {

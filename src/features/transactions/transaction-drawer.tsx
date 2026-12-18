@@ -29,6 +29,7 @@ import type { FormCardOption } from "@/features/cards/queries";
 import { listInvoicesAction, listOpenInvoicesAction } from "@/features/cards/invoice-actions";
 import type { InvoiceNavItem } from "@/features/cards/invoice-queries";
 import { createAction as createFromBankEntryAction } from "@/features/inbox/actions";
+import { offerAlwaysRule } from "@/features/inbox/components/apply-always-prompt";
 import { createRecurrenceAction } from "@/features/recurrences/actions";
 import { ChevronDown, Repeat } from "lucide-react";
 import { format } from "@/lib/money";
@@ -397,6 +398,7 @@ export function TransactionDrawer({ accounts, cards, categories }: Props) {
           return;
         }
         toast.success("Lançamento criado a partir do banco");
+        offerAlwaysRule(result.data.learned);
         close();
       });
       return;
