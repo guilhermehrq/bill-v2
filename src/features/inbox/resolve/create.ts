@@ -35,7 +35,8 @@ function addMonthsDate(iso: string, months: number): string {
   return `${first.getUTCFullYear()}-${pad(first.getUTCMonth() + 1)}-${pad(Math.min(d, last))}`;
 }
 
-const addMonthsRef = (ref: string, months: number) => `${addMonthsDate(ref, months).slice(0, 8)}01`;
+export const addMonthsRef = (ref: string, months: number) =>
+  `${addMonthsDate(ref, months).slice(0, 8)}01`;
 
 export async function createFromEntry(
   userId: string,
