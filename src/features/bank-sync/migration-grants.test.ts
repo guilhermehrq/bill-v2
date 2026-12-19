@@ -42,3 +42,30 @@ describe("migration da caixa de entrada", () => {
     );
   });
 });
+
+describe("migration 0015 — fecha o acesso do navegador às tabelas do servidor", () => {
+  const f = readdirSync(dir).find((n) => n.startsWith("0015_") && n.endsWith(".sql"));
+  const sql15 = f ? readFileSync(join(dir, f), "utf8") : "";
+
+  it("existe", () => {
+    expect(f).toBeDefined();
+  });
+
+  it("revoga tudo de anon e authenticated em bank_entries e bank_connections", () => {
+    for (const t of ["bank_entries", "bank_connections"]) {
+      expect(sql15).toMatch(
+        new RegExp(`REVOKE ALL ON (TABLE )?"?${t}"? FROM anon, authenticated`, "i"),
+      );
+    }
+  });
+
+  it("não mexe em description_rules (essa é do dono, com RLS)", () => {
+    expect(sql15).not.toMatch(/REVOKE[^;]*description_rules/i);
+  });
+
+  it("indexa resolved_transaction_id (o ON DELETE SET NULL varre a tabela sem ele)", () => {
+    expect(sql15).toMatch(
+      /CREATE INDEX "idx_bank_entries_resolved_tx"[^;]*"resolved_transaction_id"/,
+    );
+  });
+});

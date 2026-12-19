@@ -72,6 +72,7 @@ export const bankEntries = pgTable(
     uniqueIndex("uq_bank_entries_conn_external").on(t.userId, t.connectionId, t.externalId),
     index("idx_bank_entries_user_status_date").on(t.userId, t.status, t.date),
     index("idx_bank_entries_fingerprint").on(t.userId, t.fingerprint),
+    index("idx_bank_entries_resolved_tx").on(t.resolvedTransactionId),
     check("chk_bank_entries_amount_positive", sql`${t.amountCents} > 0`),
     check(
       "chk_bank_entries_either_account_or_card",
