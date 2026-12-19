@@ -54,9 +54,9 @@ describe("createPluggyClient", () => {
       const u = String(url);
       if (u.endsWith("/auth")) return json({ apiKey: "KEY" });
       urls.push(u);
-      return u.includes("cursor=c2")
+      return u.includes("after=c2")
         ? json({ results: [tx("b")], next: null })
-        : json({ results: [tx("a")], next: "c2" });
+        : json({ results: [tx("a")], next: "?accountId=acc&dateFrom=2026-11-01&after=c2" });
     });
     const client = createPluggyClient(cfg, fetchFn as unknown as typeof fetch);
     const out = await client.listTransactions({
@@ -72,6 +72,9 @@ describe("createPluggyClient", () => {
       expect(u).toContain("dateFrom=2026-11-01");
       expect(u).toContain("createdAtFrom=2026-12-01");
       expect(u).toContain("accountId=acc");
+      // O /v2/transactions real responde 400 INVALID_PARAMETERS se receber pageSize.
+      expect(u).not.toContain("pageSize");
+      expect(u).not.toContain("cursor=");
     }
   });
 

@@ -38,11 +38,11 @@ async function allTransactions(accountId) {
   const out = [];
   let cursor = null;
   do {
-    const qs = new URLSearchParams({ accountId, dateFrom: from, pageSize: "500" });
-    if (cursor) qs.set("cursor", cursor);
+    const qs = new URLSearchParams({ accountId, dateFrom: from });
+    if (cursor) qs.set("after", cursor);
     const page = await api(`/v2/transactions?${qs}`, apiKey);
     out.push(...(page.results ?? []));
-    cursor = page.next ?? page.cursor ?? null;
+    cursor = page.next ? new URLSearchParams(page.next).get("after") : null;
   } while (cursor);
   return out;
 }

@@ -122,10 +122,11 @@ export function createPluggyClient(cfg: PluggyConfig, fetchFn: typeof fetch = fe
       const out: PluggyTransaction[] = [];
       let cursor: string | null = null;
       do {
-        const qs = new URLSearchParams({ accountId, pageSize: "500" });
+        const qs = new URLSearchParams({ accountId });
         if (dateFrom) qs.set("dateFrom", dateFrom);
         if (createdAtFrom) qs.set("createdAtFrom", createdAtFrom);
-        if (cursor) qs.set("cursor", cursor);
+        // `next` vem como query string pronta ("?accountId=…&after=<cursor>"); o endpoint só aceita `after`.
+        if (cursor) qs.set("after", cursor);
         const page = z
           .object({
             results: z.array(transactionSchema),
@@ -133,7 +134,7 @@ export function createPluggyClient(cfg: PluggyConfig, fetchFn: typeof fetch = fe
           })
           .parse(await get(`/v2/transactions?${qs}`));
         out.push(...page.results);
-        cursor = page.next ?? null;
+        cursor = page.next ? new URLSearchParams(page.next).get("after") : null;
       } while (cursor);
       return out;
     },
