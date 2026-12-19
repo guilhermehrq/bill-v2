@@ -9,6 +9,7 @@ import {
   pgTable,
   smallint,
   text,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { accounts } from "./accounts";
@@ -93,7 +94,7 @@ export const transactions = pgTable(
       .on(t.invoiceId)
       .where(sql`${t.invoiceId} IS NOT NULL`),
     index("idx_transactions_description_trgm").using("gin", sql`${t.description} gin_trgm_ops`),
-    index("idx_transactions_source_external")
+    uniqueIndex("uq_transactions_user_source_external")
       .on(t.userId, t.sourceExternalId)
       .where(sql`${t.sourceExternalId} IS NOT NULL`),
   ],

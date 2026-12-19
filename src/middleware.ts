@@ -14,6 +14,9 @@ function isPublicPath(pathname: string) {
 }
 
 export async function middleware(request: NextRequest) {
+  // Crons da Vercel não têm sessão: cada rota confere o próprio Bearer CRON_SECRET.
+  if (request.nextUrl.pathname.startsWith("/api/cron/")) return NextResponse.next();
+
   const response = NextResponse.next({ request });
 
   const supabase = createServerClient(

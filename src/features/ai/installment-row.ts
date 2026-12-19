@@ -32,9 +32,18 @@ export function validateInstallmentRowInput(
 }
 
 /** Insere uma única parcela com fatura explícita (série começa na parcela 1 nas ações existentes). */
+/** Campos extras (origem bancária, tags, notas); só a caixa de entrada os usa. */
+export type InstallmentRowExtra = {
+  sourceExternalId?: string;
+  importId?: string;
+  tags?: string[];
+  notes?: string | null;
+};
+
 export async function insertInstallmentRow(
   userId: string,
   p: InstallmentRowInput,
+  extra: InstallmentRowExtra = {},
 ): Promise<string> {
   validateInstallmentRowInput(p);
   return await db.transaction(async (tx) => {
@@ -54,6 +63,10 @@ export async function insertInstallmentRow(
         installmentOfId: p.installmentOfId,
         installmentNumber: p.installmentNumber,
         installmentTotal: p.installmentTotal,
+        ...(extra.sourceExternalId ? { sourceExternalId: extra.sourceExternalId } : {}),
+        ...(extra.importId ? { importId: extra.importId } : {}),
+        ...(extra.tags ? { tags: extra.tags } : {}),
+        ...(extra.notes ? { notes: extra.notes } : {}),
       })
       .returning({ id: transactions.id });
     if (!row) throw new Error("Falha ao inserir parcela");
