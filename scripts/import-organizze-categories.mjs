@@ -19,9 +19,9 @@ config({ path: resolve(projectRoot, ".env.local") });
 config({ path: resolve(projectRoot, ".env") });
 
 const DRY_RUN = process.argv.includes("--dry-run");
-const connectionString = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
+const connectionString = process.env.POSTGRES_URL_NON_POOLING ?? process.env.POSTGRES_URL;
 if (!connectionString) {
-  console.error("DIRECT_URL or DATABASE_URL must be set");
+  console.error("POSTGRES_URL_NON_POOLING or POSTGRES_URL must be set");
   process.exit(1);
 }
 

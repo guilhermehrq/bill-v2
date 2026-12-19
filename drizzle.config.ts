@@ -6,10 +6,10 @@ import { defineConfig } from "drizzle-kit";
 config({ path: ".env.local" });
 config({ path: ".env" });
 
-const url = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
+const url = process.env.POSTGRES_URL_NON_POOLING ?? process.env.POSTGRES_URL;
 if (!url) {
   throw new Error(
-    "DIRECT_URL (or DATABASE_URL as fallback) must be set in .env.local to run drizzle-kit.",
+    "POSTGRES_URL_NON_POOLING (or POSTGRES_URL as fallback) must be set in .env.local to run drizzle-kit.",
   );
 }
 
