@@ -19,7 +19,7 @@ if (!email) {
   process.exit(1);
 }
 
-const connectionString = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
+const connectionString = process.env.POSTGRES_URL_NON_POOLING ?? process.env.POSTGRES_URL;
 const sql = postgres(connectionString, { prepare: false });
 
 const fmt = (cents) =>
