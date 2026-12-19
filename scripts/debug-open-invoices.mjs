@@ -20,8 +20,8 @@ if (!email) {
   process.exit(1);
 }
 
-const connectionString = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
-if (!connectionString) throw new Error("DIRECT_URL or DATABASE_URL must be set");
+const connectionString = process.env.POSTGRES_URL_NON_POOLING ?? process.env.POSTGRES_URL;
+if (!connectionString) throw new Error("POSTGRES_URL_NON_POOLING or POSTGRES_URL must be set");
 const sql = postgres(connectionString, { prepare: false });
 
 const fmt = (cents) =>

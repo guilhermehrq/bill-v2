@@ -98,12 +98,12 @@ supabase/
 
 ## Variáveis de ambiente
 
-Ver `.env.example`. As chaves essenciais são `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `DATABASE_URL` e `DIRECT_URL`.
+Ver `.env.example`. As chaves essenciais são `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `POSTGRES_URL` e `POSTGRES_URL_NON_POOLING`.
 
 Quando criar o projeto Supabase:
 
-1. Copiar URL, anon key e service_role key de **Project Settings → API**.
-2. Copiar `DATABASE_URL` (pooled) e `DIRECT_URL` (direct) de **Project Settings → Database → Connection string**.
+1. Copiar a URL e as chaves publishable e secret de **Project Settings → API Keys** (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`). Na Vercel, a integração com o Supabase cria essas variáveis e as de Postgres automaticamente.
+2. Copiar `POSTGRES_URL` (pooled) e `POSTGRES_URL_NON_POOLING` (direct) de **Project Settings → Database → Connection string**.
 3. Rodar `pnpm db:push` para aplicar a migration inicial (`supabase/migrations/0000_init_extensions.sql`).
 
 ## Assistente de IA (Gemini)
